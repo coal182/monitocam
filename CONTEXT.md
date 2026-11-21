@@ -169,7 +169,8 @@ monitocam/
 ├── backend/
 │   ├── manage.py
 │   ├── entrypoint.sh           # Wait DB → migrate → collectstatic → exec CMD
-│   ├── requirements.txt        # Django, DRF, Celery, Redis, psycopg2, pytest, pytest-django
+│   ├── requirements.txt        # Runtime deps (Django, DRF, Celery, Redis, psycopg2)
+│   ├── requirements-dev.txt    # Test deps (pytest, pytest-django, httpx, factory-boy)
 │   ├── pytest.ini              # DJANGO_SETTINGS_MODULE=config.settings.dev
 │   ├── config/
 │   │   ├── __init__.py         # Exports celery_app

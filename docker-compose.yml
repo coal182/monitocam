@@ -28,6 +28,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.backend
+    image: monitocam-backend:latest
     volumes:
       - /mnt/usb/monitocam:/var/lib/monitocam/recordings
     environment:
@@ -50,6 +51,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.backend
+    image: monitocam-backend:latest
     command: celery -A config.celery worker --loglevel=info --concurrency=2 --pool=prefork -Q recordings,media,maintenance
     volumes:
       - /mnt/usb/monitocam:/var/lib/monitocam/recordings
@@ -78,6 +80,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.backend
+    image: monitocam-backend:latest
     command: celery -A config.celery beat --loglevel=info --scheduler django_celery_beat.schedulers:DatabaseScheduler
     environment:
       - PYTHONUNBUFFERED=1
