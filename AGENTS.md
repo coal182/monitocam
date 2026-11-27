@@ -6,21 +6,29 @@ Read `GLOSSARY.md` for full project context, glossary, architecture, and file st
 
 ## Tech Stack
 
-- **Backend:** Django 5 + DRF + Celery + PostgreSQL + Redis
+- **Backend:** Django 5 + DRF + Celery + PostgreSQL + Redis (rollback stack)
+- **Parallel backend:** NestJS 11 + BullMQ + MongoDB + Redis (`nest` profile)
 - **Frontend:** Angular 21 (TypeScript)
-- **Infra:** Docker Compose (6 services) + Nginx
+- **Infra:** Docker Compose (profiles: `django`, `nest`, `harness`, `prod`) + Nginx
 
 ## Running
 
 ```bash
-docker compose up -d          # Start all services
-docker compose logs api       # Check API logs
-docker compose logs celery-worker  # Check worker logs
+# Plain `docker compose up -d` starts only Redis + nginx. Pick a backend:
+docker compose --profile django up -d   # Django rollback stack
+docker compose --profile nest up -d     # Nest migration stack
+docker compose logs api                 # Django API logs
+docker compose logs nest-api            # Nest API logs
+docker compose logs celery-worker       # Django worker logs
 ```
 
 - Frontend: `http://localhost:80`
-- API direct: `http://localhost:8585`
+- API direct (either profile): `http://localhost:8585`
 - Health: `http://localhost/health/`
+- Rollback to Django: `docker compose --profile nest down` then
+  `API_UPSTREAM=api:8585 docker compose --profile django up -d`
+- Approved behavioral differences and the HTTP comparison script:
+  `DEVIATIONS.md` and `scripts/response-diff.sh --help`
 
 ## Testing
 
@@ -29,7 +37,10 @@ docker compose logs celery-worker  # Check worker logs
 cd backend && python -m pytest tests/ -v
 
 # Frontend (from host — no Docker needed)
-cd frontend && npx ng test --watch=false --browsers=ChromeHeadless
+cd frontend && npx ng test --watch=false --browsers=ChromeHeadlessCI
+
+# Nest parity (no Docker needed)
+cd nest-backend && npm test
 ```
 
 124 tests total: 59 backend + 65 frontend.
@@ -39,7 +50,10 @@ cd frontend && npx ng test --watch=false --browsers=ChromeHeadless
 | File | Purpose |
 |------|---------|
 | `GLOSSARY.md` | Full glossary, architecture, data flows, API docs |
-| `backend/config/settings/base.py` | Core Django settings (RECORDINGS_PATH, FRAGMENT_DURATION, GIF_TARGET_DURATION, TIME_ZONE) |
+| `DEVIATIONS.md` | The seven approved Django → Nest differences |
+| `scripts/response-diff.sh` | Curl-based HTTP parity check (never starts/stops containers) |
+| `nest-backend/README.md` | Nest profiles, env vars, queues and manual harness checklist |
+| `backend/config/settings/base.py` | Core Django settings (RECORDINGS_PATH, FRAGMENT_DURATION, GIF_TARGET_DURATION=30, GIF_FPS=24, TIME_ZONE) |
 | `backend/cameras/services/recorder.py` | ffmpeg process management (RecorderService) |
 | `backend/cameras/services/recording_status.py` | Redis cache + pub/sub for recording status (shared between containers) |
 | `backend/cameras/tasks.py` | Refactored task helpers: _get_and_validate_camera, _create_recording, _wait_for_ffmpeg, _finalize_recording, _generate_gif, _chain_next_recording |
@@ -56,8 +70,9 @@ cd frontend && npx ng test --watch=false --browsers=ChromeHeadless
 - **Main branch** only
 - **Trailing slashes required** on all API URLs (Django `APPEND_SLASH=True`)
 - **App name is `accounts`**, not `auth` (Django conflict with `django.contrib.auth`)
-- **Recording status is in Redis**, not in-memory — API and Celery worker are separate containers
-- **UID 1001** in Dockerfile matches host user for volume permissions
+- **JWT signing keys differ** — Django uses `DJANGO_SECRET_KEY` (`JWT_SECRET_KEY` is legacy/unused); Nest uses `NEST_JWT_SECRET_KEY`
+- **Recording status is in Redis**, not in-memory — API and Celery worker are separate containers; Nest uses DB 1 + `nest:` prefix
+- **UID 1000** (`appuser`) in `Dockerfile.backend` owns the recordings volume
 - **Python imports inside functions** — Django convention for avoiding circular imports
 - **Underscore prefix** for private helper functions (`_get_and_validate_camera`, etc.)
 - **After each frontend feature/fix**: run `cd frontend && npm run build` to confirm production build succeeds, then `docker restart monitocam-nginx-1` to serve the new assets
@@ -102,11 +117,13 @@ Happens automatically on celery-worker restart (worker_ready signal). Manual:
 ```bash
 docker compose exec redis redis-cli FLUSHDB
 ```
+Nest uses a separate Redis DB/prefix (`NEST_REDIS_DB=1`, `nest:recording:`),
+so the Django reset above does not affect it.
 
 ### Run tests locally (no Docker)
 ```bash
 cd backend && python -m pytest tests/ -v
-cd frontend && npx ng test --watch=false --browsers=ChromeHeadless
+cd frontend && npx ng test --watch=false --browsers=ChromeHeadlessCI
 ```
 
 ## Agent skills

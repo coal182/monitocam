@@ -229,6 +229,41 @@ describe('GET and POST /api/cameras/', () => {
     }
   });
 
+  it('reports the first missing field when both create fields are absent', async () => {
+    const { app, queues } = await appWithCameras([]);
+    try {
+      const agent = await login(app);
+      const response = await agent.post('/api/cameras/').send({}).expect(400);
+
+      // DRF reports both fields; partial error-body coverage is an approved deviation.
+      expect(response.text).toBe('{"name":["This field is required."]}');
+      expect(queues.enqueue).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('does not enqueue recording when an enabled=false camera is created', async () => {
+    const { app, queues } = await appWithCameras([]);
+    try {
+      const agent = await login(app);
+      const response = await agent
+        .post('/api/cameras/')
+        .send({
+          name: 'Disabled Camera',
+          rtsp_url: 'rtsp://camera.local/disabled',
+          enabled: false,
+        })
+        .expect(201);
+
+      expect(response.body.enabled).toBe(false);
+      expect(response.body.status).toBe('disabled');
+      expect(queues.enqueue).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
   it('rejects a non-RTSP URL with the unchanged 400 body', async () => {
     const { app, queues } = await appWithCameras([]);
     try {
