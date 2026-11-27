@@ -94,7 +94,14 @@ test('Nest services use isolated Redis state and the shared recordings volume', 
   assert.equal(config.services.nginx.volumes.find((v) => v.target === '/var/lib/monitocam/recordings')?.read_only, true);
 });
 
-test('harness profile is declared and inert until the harness service lands', () => {
+const harnessServices = ['harness-publisher', 'harness-rtsp'];
+const harnessUrl = 'rtsp://harness-rtsp:8554/test';
+
+function activeHarnessServices(config) {
+  return serviceNames(config).filter((name) => harnessServices.includes(name));
+}
+
+test('harness profile is declared and exposes a synthetic RTSP source', () => {
   const profiles = execFileSync('docker', ['compose', 'config', '--profiles'], {
     cwd: repoRoot,
     encoding: 'utf8',
@@ -103,7 +110,45 @@ test('harness profile is declared and inert until the harness service lands', ()
   assert.ok(listed.includes('django'));
   assert.ok(listed.includes('nest'));
   assert.ok(listed.includes('harness'));
-  assert.deepEqual(activeBackendServices(composeConfig(['harness'])), []);
+
+  const config = composeConfig(['harness']);
+  assert.deepEqual(activeHarnessServices(config), harnessServices);
+  for (const name of harnessServices) {
+    assert.deepEqual(config.services[name].profiles, ['harness']);
+  }
+  assert.match(config.services['harness-rtsp'].image, /^bluenviron\/mediamtx:/);
+  assert.match(config.services['harness-publisher'].image, /^linuxserver\/ffmpeg:/);
+  const command = JSON.stringify(config.services['harness-publisher'].command);
+  assert.match(command, /-re/);
+  assert.match(command, /testsrc/);
+  assert.match(command, new RegExp(harnessUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('harness never starts with plain, django-only or nest-only commands', () => {
+  for (const profiles of [[], ['django'], ['nest']]) {
+    assert.deepEqual(activeHarnessServices(composeConfig(profiles)), [], profiles.join(' '));
+  }
+  const config = composeConfig(['nest', 'harness']);
+  assert.deepEqual(activeBackendServices(config), [
+    'nest-api',
+    'nest-media',
+    'nest-recorder',
+    'nest-scheduler',
+  ]);
+  assert.deepEqual(activeHarnessServices(config), harnessServices);
+});
+
+test('harness RTSP URL is documented for camera creation and manual verification', () => {
+  const envExample = readFileSync(path.join(repoRoot, '.env.example'), 'utf8');
+  assert.match(envExample, /^HARNESS_RTSP_URL=/m);
+  assert.ok(envExample.includes(harnessUrl));
+
+  const readme = readFileSync(path.join(repoRoot, 'nest-backend', 'README.md'), 'utf8');
+  assert.match(readme, /--profile nest --profile harness/);
+  assert.ok(readme.includes(harnessUrl));
+  assert.match(readme, /snapshot/i);
+  assert.match(readme, /GIF/i);
+  assert.match(readme, /fragment/i);
 });
 
 test('nginx API upstream comes from one variable with a Django-compatible default', () => {
