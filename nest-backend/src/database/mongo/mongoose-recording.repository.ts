@@ -22,6 +22,15 @@ export class MongooseRecordingRepository implements RecordingRepository {
     return this.mapDocuments(documents);
   }
 
+  async findFailedByCamera(cameraId: number, limit: number): Promise<Recording[]> {
+    const documents = await this.recordings
+      .find({ camera: cameraId, status: 'failed' })
+      .sort({ created_at: -1 })
+      .limit(limit)
+      .exec();
+    return this.mapDocuments(documents);
+  }
+
   async findById(id: number): Promise<Recording | null> {
     const document = await this.recordings.findOne({ id }).exec();
     if (!document) {

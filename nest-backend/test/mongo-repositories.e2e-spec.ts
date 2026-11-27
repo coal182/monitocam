@@ -138,6 +138,61 @@ describeReplicaSet('Mongo repository seam', () => {
     expect(models.recording.schema.path('camera_name')).toBeUndefined();
   });
 
+  it('returns the newest failed fragments for one camera up to the requested limit', async () => {
+    const camera = await cameras.create({ name: 'Front Door', rtsp_url: 'rtsp://camera.local/stream', enabled: true });
+    const other = await cameras.create({ name: 'Back Yard', rtsp_url: 'rtsp://camera.local/back', enabled: true });
+
+    for (let index = 0; index < 12; index += 1) {
+      const id = await counter.next('recordings');
+      await models.recording.create({
+        id,
+        camera: camera.id,
+        filename: `failure-${index}.mp4`,
+        path: `/tmp/camera_${camera.id}/failure-${index}.mp4`,
+        status: 'failed',
+        error_message: `failure-${index}`,
+        created_at: new Date(Date.UTC(2026, 10, 27, 20, index)),
+      });
+    }
+    await models.recording.create({
+      id: await counter.next('recordings'),
+      camera: camera.id,
+      filename: 'completed.mp4',
+      path: `/tmp/camera_${camera.id}/completed.mp4`,
+      status: 'completed',
+      created_at: new Date(Date.UTC(2026, 10, 27, 21)),
+    });
+    await models.recording.create({
+      id: await counter.next('recordings'),
+      camera: other.id,
+      filename: 'other.mp4',
+      path: `/tmp/camera_${other.id}/other.mp4`,
+      status: 'failed',
+      error_message: 'other camera',
+      created_at: new Date(Date.UTC(2026, 10, 27, 22)),
+    });
+
+    const failures = await recordings.findFailedByCamera(camera.id, 10);
+
+    expect(failures).toHaveLength(10);
+    expect(failures.map((item) => item.error_message)).toEqual([
+      'failure-11',
+      'failure-10',
+      'failure-9',
+      'failure-8',
+      'failure-7',
+      'failure-6',
+      'failure-5',
+      'failure-4',
+      'failure-3',
+      'failure-2',
+    ]);
+    expect(failures.every((item) => item.camera === camera.id && item.status === 'failed')).toBe(true);
+    await expect(recordings.findFailedByCamera(other.id, 10)).resolves.toMatchObject([
+      { error_message: 'other camera' },
+    ]);
+  });
+
   it('resolves the current camera name after a rename without denormalizing it', async () => {
     const camera = await cameras.create({ name: 'Front Door', rtsp_url: 'rtsp://camera.local/stream', enabled: true });
     const recording = await recordings.create({

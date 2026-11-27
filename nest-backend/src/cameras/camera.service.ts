@@ -1,24 +1,92 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Camera, NewCamera } from '../database/domain/camera';
-import { CAMERA_REPOSITORY, CameraRepository } from '../database/repository.tokens';
+import {
+  CAMERA_REPOSITORY,
+  CameraRepository,
+  RECORDING_REPOSITORY,
+  RecordingRepository,
+} from '../database/repository.tokens';
 import { JOB_QUEUES, JobQueues, RECORDING_STATUS_STORE, RecordingStatusStore } from '../state/state.tokens';
 
 export type CameraStatus = 'recording' | 'stopped' | 'disabled';
 export type CameraWithStatus = Camera & { status: CameraStatus };
 
+export interface CameraStatusPayload {
+  id: number;
+  name: string;
+  status: 'recording' | 'stopped';
+  is_recording: boolean;
+}
+
+export interface CameraStatusSummary {
+  id: number;
+  name: string;
+  is_recording: boolean;
+}
+
+export interface CameraErrorRecord {
+  id: number;
+  filename: string;
+  error_message: string;
+  created_at: string;
+}
+
+function rawUtcIso(value: string): string {
+  return value.endsWith('Z') ? `${value.slice(0, -1)}+00:00` : value;
+}
+
 export class CameraValidationError extends Error {
   constructor(
-    readonly field: 'name' | 'rtsp_url',
+    readonly field: 'name' | 'rtsp_url' | 'enabled',
     message: string,
   ) {
     super(message);
   }
 }
 
+function validateName(value: string): string {
+  if (typeof value !== 'string') {
+    throw new CameraValidationError('name', 'This field may not be blank.');
+  }
+  const name = value.trim();
+  if (!name) {
+    throw new CameraValidationError('name', 'This field may not be blank.');
+  }
+  if (name.length > 100) {
+    throw new CameraValidationError('name', 'Ensure this field has no more than 100 characters.');
+  }
+  return name;
+}
+
+function validateRtspUrl(value: string): string {
+  if (typeof value !== 'string') {
+    throw new CameraValidationError('rtsp_url', 'This field may not be blank.');
+  }
+  const rtspUrl = value.trim();
+  if (!rtspUrl) {
+    throw new CameraValidationError('rtsp_url', 'This field may not be blank.');
+  }
+  if (rtspUrl.length > 500) {
+    throw new CameraValidationError('rtsp_url', 'Ensure this field has no more than 500 characters.');
+  }
+  if (!rtspUrl.startsWith('rtsp://')) {
+    throw new CameraValidationError('rtsp_url', 'URL must start with rtsp://');
+  }
+  return rtspUrl;
+}
+
+function validateEnabled(value: unknown): boolean {
+  if (typeof value !== 'boolean') {
+    throw new CameraValidationError('enabled', 'Must be a valid boolean.');
+  }
+  return value;
+}
+
 @Injectable()
 export class CameraService {
   constructor(
     @Inject(CAMERA_REPOSITORY) private readonly cameras: CameraRepository,
+    @Inject(RECORDING_REPOSITORY) private readonly recordings: RecordingRepository,
     @Inject(RECORDING_STATUS_STORE) private readonly statuses: RecordingStatusStore,
     @Inject(JOB_QUEUES) private readonly queues: JobQueues,
   ) {}
@@ -28,31 +96,17 @@ export class CameraService {
     rtsp_url: string;
     enabled?: boolean;
   }): Promise<CameraWithStatus> {
-    if (input.name === undefined) {
+    if (input.name === undefined || input.name === null) {
       throw new CameraValidationError('name', 'This field is required.');
     }
-    if (input.rtsp_url === undefined) {
+    if (input.rtsp_url === undefined || input.rtsp_url === null) {
       throw new CameraValidationError('rtsp_url', 'This field is required.');
     }
-    const name = input.name.trim();
-    const rtspUrl = input.rtsp_url.trim();
-    if (!name) {
-      throw new CameraValidationError('name', 'This field may not be blank.');
-    }
-    if (name.length > 100) {
-      throw new CameraValidationError('name', 'Ensure this field has no more than 100 characters.');
-    }
-    if (!rtspUrl) {
-      throw new CameraValidationError('rtsp_url', 'This field may not be blank.');
-    }
-    if (rtspUrl.length > 500) {
-      throw new CameraValidationError('rtsp_url', 'Ensure this field has no more than 500 characters.');
-    }
-    if (!rtspUrl.startsWith('rtsp://')) {
-      throw new CameraValidationError('rtsp_url', 'URL must start with rtsp://');
-    }
+    const name = validateName(input.name);
+    const rtspUrl = validateRtspUrl(input.rtsp_url);
+    const enabled = input.enabled === undefined ? true : validateEnabled(input.enabled);
 
-    const created = await this.cameras.create({ name, rtsp_url: rtspUrl, enabled: input.enabled ?? true });
+    const created = await this.cameras.create({ name, rtsp_url: rtspUrl, enabled });
     if (created.enabled) {
       await this.queues.enqueue('recordings', 'start-recording', { cameraId: created.id });
     }
@@ -80,6 +134,97 @@ export class CameraService {
     }
     const isRecording = await this.statuses.isRecording(camera.id);
     return { ...camera, status: this.deriveStatus(camera, isRecording) };
+  }
+
+  async update(
+    id: number,
+    input: { name?: string; rtsp_url?: string; enabled?: boolean },
+  ): Promise<CameraWithStatus | null> {
+    const camera = await this.cameras.findById(id);
+    if (!camera) {
+      return null;
+    }
+    const updated: Camera = { ...camera };
+    if (input.name !== undefined) {
+      updated.name = validateName(input.name);
+    }
+    if (input.rtsp_url !== undefined) {
+      updated.rtsp_url = validateRtspUrl(input.rtsp_url);
+    }
+    if (input.enabled !== undefined) {
+      updated.enabled = validateEnabled(input.enabled);
+    }
+
+    const saved = await this.cameras.save(updated);
+    if (saved.enabled !== camera.enabled) {
+      await this.queues.enqueue(
+        'recordings',
+        saved.enabled ? 'start-recording' : 'stop-recording',
+        { cameraId: saved.id },
+      );
+    }
+    const isRecording = await this.statuses.isRecording(saved.id);
+    return { ...saved, status: this.deriveStatus(saved, isRecording) };
+  }
+
+  async errorsFor(id: number): Promise<CameraErrorRecord[] | null> {
+    const camera = await this.cameras.findById(id);
+    if (!camera) {
+      return null;
+    }
+    const failures = await this.recordings.findFailedByCamera(camera.id, 10);
+    return failures.map((recording) => ({
+      id: recording.id,
+      filename: recording.filename,
+      error_message: recording.error_message,
+      created_at: rawUtcIso(recording.created_at),
+    }));
+  }
+
+  async statusFor(id: number): Promise<CameraStatusPayload | null> {
+    const camera = await this.cameras.findById(id);
+    if (!camera) {
+      return null;
+    }
+    const isRecording = await this.statuses.isRecording(camera.id);
+    return {
+      id: camera.id,
+      name: camera.name,
+      status: isRecording ? 'recording' : 'stopped',
+      is_recording: isRecording,
+    };
+  }
+
+  async enqueueStart(id: number): Promise<number | null> {
+    const camera = await this.cameras.findById(id);
+    if (!camera) {
+      return null;
+    }
+    await this.queues.enqueue('recordings', 'start-recording', { cameraId: camera.id });
+    return camera.id;
+  }
+
+  async enqueueStop(id: number): Promise<number | null> {
+    const camera = await this.cameras.findById(id);
+    if (!camera) {
+      return null;
+    }
+    await this.queues.enqueue('recordings', 'stop-recording', { cameraId: camera.id });
+    return camera.id;
+  }
+
+  async statusesForAll(): Promise<CameraStatusSummary[]> {
+    const cameras = await this.cameras.findAll();
+    if (cameras.length === 0) {
+      return [];
+    }
+    const events = await this.statuses.getAllStatuses(cameras.map((camera) => camera.id));
+    const recordingIds = new Set(events.filter((event) => event.isRecording).map((event) => event.cameraId));
+    return cameras.map((camera) => ({
+      id: camera.id,
+      name: camera.name,
+      is_recording: recordingIds.has(camera.id),
+    }));
   }
 
   private deriveStatus(camera: Camera, isRecording: boolean): CameraStatus {
