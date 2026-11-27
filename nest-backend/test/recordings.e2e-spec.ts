@@ -66,6 +66,7 @@ async function appWithRecordings(recordings: Recording[]): Promise<{
   }));
   const repository = {
     findAll: jest.fn().mockResolvedValue(withPaths),
+    findFailedByCamera: jest.fn().mockResolvedValue([]),
     findById: jest.fn().mockImplementation(async (id: number) => withPaths.find((r) => r.id === id) ?? null),
     delete: jest.fn().mockResolvedValue(true),
     create: jest.fn(),
