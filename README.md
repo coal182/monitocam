@@ -10,8 +10,9 @@ IP camera video surveillance system with continuous recording and animated GIF p
 - Real-time recording status via Server-Sent Events (SSE)
 - Angular 21 web interface
 - JWT authentication with HttpOnly cookies
-- Django 5 + Django REST Framework
-- Celery for background tasks (recording, GIFs, cleanup)
+- Django 5 + Django REST Framework (rollback stack)
+- Parallel NestJS 11 backend behind the same Angular API contract
+- Celery / BullMQ for background tasks (recording, GIFs, cleanup)
 - PostgreSQL + Redis
 - Docker Compose deployment
 - Nginx reverse proxy
@@ -27,9 +28,11 @@ IP camera video surveillance system with continuous recording and animated GIF p
 
 ```bash
 cp .env.example .env
-docker compose up -d
+# Plain `docker compose up -d` starts only Redis + nginx. Pick a backend:
+docker compose --profile django up -d    # Django rollback stack
+# or: API_UPSTREAM=nest-api:8585/api docker compose --profile nest up -d
 
-# API direct: http://localhost:8585
+# API direct (either profile): http://localhost:8585
 # Frontend: http://localhost:80
 # Health: http://localhost/health/
 ```
@@ -39,21 +42,43 @@ docker compose up -d
 ```bash
 cp .env.example .env
 # Edit .env with secure values
-docker compose up -d
-# For SSL: docker compose --profile prod run certbot
+docker compose --profile django up -d
+# For SSL: docker compose --profile django --profile prod run certbot
 ```
+
+### Rolling back from Nest to Django
+
+```bash
+docker compose --profile nest down
+API_UPSTREAM=api:8585 docker compose --profile django up -d
+cd backend && python -m pytest tests/ -q
+```
+
+The Nest profile uses MongoDB, `NEST_JWT_SECRET_KEY` and isolated Redis keys/queues;
+no Django code or frontend change is required for rollback. See
+[`DEVIATIONS.md`](DEVIATIONS.md) for the seven approved differences and
+`scripts/response-diff.sh --help` for the HTTP comparison script.
 
 ## Configuration
 
 ### Environment Variables (.env)
 
 ```bash
+API_UPSTREAM=api:8585                    # nest-api:8585/api for the nest profile
 DB_PASSWORD=postgres
 AUTH_USERNAME=admin
 AUTH_PASSWORD=admin
-JWT_SECRET_KEY=change-me-in-production
+DJANGO_SECRET_KEY=change-me-in-production  # actual Django JWT signing key
+NEST_JWT_SECRET_KEY=change-me-in-production # Nest-only signing key
+# NEST_REDIS_DB=1
+# NEST_STATUS_CHANNEL=monitocam:status:nest
+# NEST_QUEUE_PREFIX=nest
 # TIME_ZONE=Europe/Madrid
 ```
+
+`JWT_SECRET_KEY` is still forwarded by Compose for compatibility, but Django
+reads `DJANGO_SECRET_KEY` into `SECRET_KEY`; it does not sign JWTs with
+`JWT_SECRET_KEY`.
 
 ### Recording Settings
 
@@ -84,14 +109,19 @@ TIME_ZONE = "Europe/Madrid"
                       └─────────┘
 ```
 
-| Service | Role | Details |
-|---------|------|---------|
-| `postgres` | Database | PostgreSQL 16 |
-| `redis` | Cache + broker + pub/sub | Redis 7 |
-| `api` | Django app | Uvicorn ASGI, port 8585 |
-| `celery-worker` | Background tasks | `--concurrency=2 --pool=prefork` |
-| `celery-beat` | Periodic tasks | Daily cleanup |
-| `nginx` | Reverse proxy + SPA | Strips `/api/` prefix, SSE support |
+| Service | Profile | Role | Details |
+|---------|---------|------|---------|
+| `postgres` | `django` | Database | PostgreSQL 16 |
+| `redis` | both | Cache + broker + pub/sub | Redis 7 |
+| `api` | `django` | Django app | Uvicorn ASGI, port 8585 |
+| `celery-worker` | `django` | Background tasks | `--concurrency=2 --pool=prefork` |
+| `celery-beat` | `django` | Periodic tasks | Daily cleanup |
+| `mongo`, `mongo-init` | `nest` | Database + replica-set init | MongoDB 8 |
+| `nest-api` | `nest` | NestJS app | Port 8585, global `/api` prefix |
+| `nest-recorder` | `nest` | Recording worker | BullMQ `recordings`, concurrency 2 |
+| `nest-media` | `nest` | GIF worker | BullMQ `media`, concurrency 1 |
+| `nest-scheduler` | `nest` | Cleanup scheduler | BullMQ `maintenance`, concurrency 1 |
+| `nginx` | both | Reverse proxy + SPA | `API_UPSTREAM` toggles backend; strips `/api/` prefix |
 
 ## API Endpoints
 
@@ -106,7 +136,7 @@ TIME_ZONE = "Europe/Madrid"
 | `/cameras/{id}/stop/` | POST | Yes | Stop recording |
 | `/cameras/{id}/status/` | GET | Yes | Recording status |
 | `/cameras/statuses/` | GET | Yes | All cameras status |
-| `/cameras/events/` | GET | No | SSE real-time status |
+| `/cameras/events/` | GET | Yes | SSE real-time status |
 | `/recordings/` | GET | Yes | List recordings |
 | `/recordings/{id}/` | DELETE | Yes | Delete recording + files |
 | `/recordings/{id}/stream/` | GET | Yes | Stream MP4 |
@@ -124,20 +154,25 @@ TIME_ZONE = "Europe/Madrid"
 cd backend && python -m pytest tests/ -v
 
 # Frontend (no Docker needed)
-cd frontend && npx ng test --watch=false --browsers=ChromeHeadless
+cd frontend && npx ng test --watch=false --browsers=ChromeHeadlessCI
 
-# From Docker
-docker compose exec api python -m pytest tests/ -v
+# Nest parity suite (no Docker needed)
+cd nest-backend && npm test
+
+# From Docker (Django rollback stack)
+docker compose --profile django exec api python -m pytest tests/ -v
 ```
 
-94 tests: 48 backend + 46 frontend.
+124 tests: 59 Django backend + 65 Angular frontend. The Nest suite adds
+152 passing tests (10 MongoDB replica-set tests are opt-in/skipped locally).
 
 ## Celery
 
 - **celery-worker**: Recording + GIF tasks (`--concurrency=2`)
 - **celery-beat**: Daily cleanup
 
-Queues: `recordings`, `media`, `maintenance`
+Queues: `recordings`, `media`, `maintenance`. Nest uses the same queue names
+with the `nest` prefix; recorder concurrency is 2, media/scheduler are 1.
 
 ### Continuous Recording Chain
 

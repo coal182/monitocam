@@ -5,6 +5,32 @@ profile. The Django backend remains available as a rollback under the
 `django` profile. See the repository root `.env.example` for the profile toggle
 and all configuration variables.
 
+## Parity, configuration and deviations
+
+- **Approved deviations:** see [`DEVIATIONS.md`](../DEVIATIONS.md). These are
+  the only intentional differences from Django; anything else is a parity bug.
+- **Response diff:** `scripts/response-diff.sh` compares deterministic HTTP
+  responses from two running stacks and fails on unexpected differences. It
+  never starts or stops containers. Run `scripts/response-diff.sh --help` for
+  the base URLs, cookie jars and fixture ID overrides.
+- **Profiles:** plain `docker compose up -d` starts only Redis and nginx.
+  Use `--profile django` to roll back to the Django stack, `--profile nest` for
+  this stack, `--profile harness` for the synthetic RTSP source, and
+  `--profile prod` for certbot (as with Django).
+- **Environment:** Nest reads `NEST_JWT_SECRET_KEY`, `NEST_REDIS_DB`,
+  `NEST_STATUS_CHANNEL`, `NEST_QUEUE_PREFIX`, `NEST_COOKIE_SECURE`,
+  `MONGODB_URI`, `RECORDINGS_PATH`, `TIME_ZONE`, `FRAGMENT_DURATION`,
+  `GIF_TARGET_DURATION` and `GIF_FPS` (24). Django uses `DJANGO_SECRET_KEY`.
+- **Queues:** `recordings` (recorder concurrency 2), `media` and `maintenance`
+  (concurrency 1).
+- **IDs and status isolation:** Camera and Recording IDs come from Mongo
+  counters. Redis status keys use `nest:recording:{id}`, the pub/sub channel is
+  `monitocam:status:nest`, and queues use the `nest` prefix so they never mix
+  with Django's `recording:{id}` / `cameras:status` state.
+- **Rollback:** `docker compose --profile nest down` followed by
+  `API_UPSTREAM=api:8585 docker compose --profile django up -d`. The Django
+  suite stays runnable with `cd backend && python -m pytest tests/ -q`.
+
 ## RTSP harness (manual verification only)
 
 The `harness` profile adds two public-image services:
