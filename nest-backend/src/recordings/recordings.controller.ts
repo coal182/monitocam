@@ -15,7 +15,15 @@ import { Request, Response } from 'express';
 import { Recording } from '../database/domain/recording';
 import { CleanupResult, CleanupService } from './cleanup.service';
 import {
+  GifDeliveryResult,
+  GifDeliveryService,
+  GifRecordingNotFoundError,
+  GENERATING_BODY,
+  GIF_NOT_FOUND_DETAIL,
+} from './gif-delivery.service';
+import {
   RecordingsService,
+  RECORDING_NOT_FOUND_DETAIL,
   RecordingFileNotFoundError,
   RecordingNotFoundError,
 } from './recordings.service';
@@ -40,7 +48,11 @@ function serialize(recording: Recording) {
 }
 
 function notFound(error: unknown): never {
-  if (error instanceof RecordingNotFoundError || error instanceof RecordingFileNotFoundError) {
+  if (
+    error instanceof RecordingNotFoundError ||
+    error instanceof RecordingFileNotFoundError ||
+    error instanceof GifRecordingNotFoundError
+  ) {
     throw new HttpException({ detail: error.message }, HttpStatus.NOT_FOUND);
   }
   throw error;
@@ -51,12 +63,37 @@ export class RecordingsController {
   constructor(
     private readonly recordings: RecordingsService,
     private readonly cleanup: CleanupService,
+    private readonly gifs: GifDeliveryService,
   ) {}
 
   @Get('/')
   async list(@Query('camera_id') cameraId?: string): Promise<Array<ReturnType<typeof serialize>>> {
     const recordings = await this.recordings.findAll(cameraId === undefined ? undefined : Number(cameraId));
     return recordings.map(serialize);
+  }
+
+  @Get('gifs/list/')
+  async gifList(
+    @Req() request: Request,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{
+    count: number;
+    next: string | null;
+    previous: string | null;
+    results: Array<ReturnType<typeof serialize>>;
+  }> {
+    const cameraId =
+      typeof query.camera_id === 'string' ? Number(query.camera_id) : undefined;
+    const page = await this.gifs.list({
+      cameraId,
+      page: typeof query.page === 'string' ? query.page : undefined,
+      pageSize: typeof query.page_size === 'string' ? query.page_size : undefined,
+      protocol: request.protocol,
+      host: request.get('host') ?? 'localhost',
+      path: request.path,
+      query,
+    });
+    return { ...page, results: page.results.map(serialize) };
   }
 
   @Get(':id/')
@@ -125,6 +162,44 @@ export class RecordingsController {
       'Content-Length': String(statSync(file.path).size),
     });
     createReadStream(file.path).pipe(response);
+  }
+
+  @Get(':id/get_gif/')
+  async getGif(@Param('id') id: string, @Res() response: Response): Promise<void> {
+    await this.sendGif(id, RECORDING_NOT_FOUND_DETAIL, response);
+  }
+
+  @Get('gifs/:id/file/')
+  async gifFile(@Param('id') id: string, @Res() response: Response): Promise<void> {
+    await this.sendGif(id, GIF_NOT_FOUND_DETAIL, response);
+  }
+
+  private async sendGif(id: string, missingDetail: string, response: Response): Promise<void> {
+    let result!: GifDeliveryResult;
+    try {
+      result = await this.gifs.prepare(Number(id), missingDetail);
+    } catch (error) {
+      notFound(error);
+    }
+
+    if (result.kind === 'generating') {
+      response.status(HttpStatus.OK).json(GENERATING_BODY);
+      return;
+    }
+    if (result.kind === 'redirect') {
+      response
+        .status(HttpStatus.OK)
+        .set('Content-Type', 'image/gif')
+        .set('X-Accel-Redirect', result.location)
+        .end();
+      return;
+    }
+    response.status(HttpStatus.OK).set({
+      'Content-Type': 'image/gif',
+      'Content-Disposition': `inline; filename="${result.filename}"`,
+      'Content-Length': String(statSync(result.path).size),
+    });
+    createReadStream(result.path).pipe(response);
   }
 
   @Delete('cleanup/:days/')
