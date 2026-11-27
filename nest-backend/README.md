@@ -16,20 +16,26 @@ and all configuration variables.
 - **Profiles:** plain `docker compose up -d` starts only Redis and nginx.
   Use `--profile django` to roll back to the Django stack, `--profile nest` for
   this stack, `--profile harness` for the synthetic RTSP source, and
-  `--profile prod` for certbot (as with Django).
+  `--profile prod` for certbot (as with Django). nginx detects the active
+  backend at startup via Docker DNS; `API_UPSTREAM` is only an optional override.
 - **Environment:** Nest reads `NEST_JWT_SECRET_KEY`, `NEST_REDIS_DB`,
   `NEST_STATUS_CHANNEL`, `NEST_QUEUE_PREFIX`, `NEST_COOKIE_SECURE`,
   `MONGODB_URI`, `RECORDINGS_PATH`, `TIME_ZONE`, `FRAGMENT_DURATION`,
-  `GIF_TARGET_DURATION` and `GIF_FPS` (24). Django uses `DJANGO_SECRET_KEY`.
+  `GIF_TARGET_DURATION` and `GIF_FPS` (24). Django uses `DJANGO_SECRET_KEY` for
+  `SECRET_KEY` (insecure built-in default when unset); Compose's forwarded
+  `JWT_SECRET_KEY` is legacy and unused by Django.
 - **Queues:** `recordings` (recorder concurrency 2), `media` and `maintenance`
-  (concurrency 1).
+  (concurrency 1). Camera deletion waits up to 5s for the queued stop job via
+  BullMQ `QueueEvents`; if the worker misses that deadline it logs a warning and
+  still removes files/metadata, so an unresponsive recorder can leave a brief
+  race rather than blocking the HTTP request indefinitely.
 - **IDs and status isolation:** Camera and Recording IDs come from Mongo
   counters. Redis status keys use `nest:recording:{id}`, the pub/sub channel is
   `monitocam:status:nest`, and queues use the `nest` prefix so they never mix
   with Django's `recording:{id}` / `cameras:status` state.
 - **Rollback:** `docker compose --profile nest down` followed by
-  `API_UPSTREAM=api:8585 docker compose --profile django up -d`. The Django
-  suite stays runnable with `cd backend && python -m pytest tests/ -q`.
+  `docker compose --profile django up -d` (nginx detects the new backend). The
+  Django suite stays runnable with `cd backend && python -m pytest tests/ -q`.
 
 ## RTSP harness (manual verification only)
 
@@ -57,10 +63,10 @@ where the Nest worker runs, not on the host.
 These steps are intentionally manual. There is no automated pipeline test for
 the harness; `npm run test:compose` only checks the profile contract.
 
-1. [ ] Start Nest with the harness (`API_UPSTREAM` points nginx at Nest):
+1. [ ] Start Nest with the harness (nginx auto-detects the Nest backend):
 
    ```bash
-   API_UPSTREAM=nest-api:8585/api docker compose --profile nest --profile harness up -d
+   docker compose --profile nest --profile harness up -d
    docker compose --profile nest --profile harness logs -f harness-publisher
    ```
 

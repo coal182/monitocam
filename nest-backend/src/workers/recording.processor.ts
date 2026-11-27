@@ -1,9 +1,15 @@
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { positiveId } from '../common/positive-id';
+import { formatLocalMinute } from '../database/timestamps';
 import { AppConfig, APP_CONFIG } from '../config/config.tokens';
 import { CameraRepository, CAMERA_REPOSITORY, RecordingRepository, RECORDING_REPOSITORY } from '../database/repository.tokens';
-import { JOB_QUEUES, JobQueues, RECORDING_STATUS_STORE, RecordingStatusStore } from '../state/state.tokens';
+import {
+  START_RECORDING_JOB,
+  STOP_RECORDING_JOB,
+} from '../state/job-names';
+import { JOB_QUEUES, JobQueues, QueueJob, RECORDING_STATUS_STORE, RecordingStatusStore } from '../state/state.tokens';
 import { GifService } from './gif.service';
 import { ProcessSpawner, STDERR_CAPTURE_LIMIT } from './process-spawner';
 import {
@@ -19,15 +25,7 @@ import {
   SnapshotDaemonLike,
 } from './worker.tokens';
 
-export const START_RECORDING_JOB = 'start-recording';
-export const STOP_RECORDING_JOB = 'stop-recording';
 export const RETRY_DELAY_MS = 30_000;
-
-/** BullMQ jobs are duck-typed so tests need no BullMQ Job instance. */
-export interface QueueJob {
-  name: string;
-  data: unknown;
-}
 
 export interface RecordingJobData {
   cameraId: number;
@@ -38,25 +36,6 @@ export function sanitizeCameraName(name: string): string {
   return Array.from(name)
     .filter((character) => /[\p{L}\p{N}_-]/u.test(character))
     .join('');
-}
-
-function localMinute(date: Date, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date);
-  const value: Record<string, string> = {};
-  for (const part of parts) {
-    if (part.type !== 'literal') {
-      value[part.type] = part.value;
-    }
-  }
-  return `${value.year}-${value.month}-${value.day}_${value.hour}-${value.minute}`;
 }
 
 function asDate(value: string | Date | null): Date | null {
@@ -71,8 +50,7 @@ function cameraIdFrom(data: unknown): number | null {
   if (typeof data !== 'object' || data === null) {
     return null;
   }
-  const cameraId = (data as RecordingJobData).cameraId;
-  return Number.isInteger(cameraId) && (cameraId as number) > 0 ? cameraId : null;
+  return positiveId((data as RecordingJobData).cameraId);
 }
 
 @Injectable()
@@ -126,7 +104,7 @@ export class RecordingProcessor {
     }
 
     const startedAt = this.clock.now();
-    const filename = `${sanitizeCameraName(camera.name)}_${localMinute(startedAt, this.config.timeZone)}.mp4`;
+    const filename = `${sanitizeCameraName(camera.name)}_${formatLocalMinute(startedAt, this.config.timeZone)}.mp4`;
     const directory = join(this.config.recordingsPath, `camera_${cameraId}`);
     const output = join(directory, filename);
     mkdirSync(directory, { recursive: true });

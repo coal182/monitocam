@@ -29,7 +29,7 @@ function repositoryWith(cameras: Camera[] = []): jest.Mocked<CameraRepository> {
     create: jest.fn().mockImplementation(async (input) => camera({ ...input, id: 8 })),
     save: jest.fn().mockImplementation(async (value) => value),
     delete: jest.fn().mockResolvedValue(true),
-    deleteWithRecordings: jest.fn().mockResolvedValue({ deleted: true, recordings: [] }),
+    deleteWithRecordings: jest.fn().mockResolvedValue(true),
   };
 }
 
@@ -53,13 +53,20 @@ async function serviceWith(
   service: CameraService;
   repository: jest.Mocked<CameraRepository>;
   statuses: jest.Mocked<RecordingStatusStore>;
-  recordings: { findFailedByCamera: jest.Mock };
-  queues: { enqueue: jest.Mock; close: jest.Mock };
+  recordings: { findFailedByCamera: jest.Mock; findAll: jest.Mock };
+  queues: { enqueue: jest.Mock; enqueueAndWait: jest.Mock; close: jest.Mock };
 }> {
   const repository = repositoryWith(cameras);
   const statuses = statusStoreWith(recordingIds);
-  const recordings = { findFailedByCamera: jest.fn().mockResolvedValue([]) };
-  const queues = { enqueue: jest.fn().mockResolvedValue(undefined), close: jest.fn() };
+  const recordings = {
+    findFailedByCamera: jest.fn().mockResolvedValue([]),
+    findAll: jest.fn().mockResolvedValue([]),
+  };
+  const queues = {
+    enqueue: jest.fn().mockResolvedValue(undefined),
+    enqueueAndWait: jest.fn().mockResolvedValue(true),
+    close: jest.fn(),
+  };
   const moduleRef = await Test.createTestingModule({
     providers: [
       CameraService,
@@ -127,6 +134,39 @@ describe('CameraService', () => {
 
     await expect(service.findAll()).resolves.toEqual([]);
     expect(statuses.getAllStatuses).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [true, 'start-recording'],
+    [false, 'stop-recording'],
+  ])('re-evaluates recording state on every save of a camera (enabled=%s)', async (enabled, jobName) => {
+    const { service, repository, queues } = await serviceWith([camera({ enabled })]);
+    const saved = camera({ enabled, name: 'Renamed Door' });
+
+    await service.update(7, { name: 'Renamed Door' });
+
+    expect(repository.save).toHaveBeenCalledWith(saved);
+    expect(queues.enqueue).toHaveBeenCalledTimes(1);
+    expect(queues.enqueue).toHaveBeenCalledWith('recordings', jobName, { cameraId: 7 });
+  });
+
+  it('waits for the stop job before removing files and camera metadata', async () => {
+    const { service, queues, repository } = await serviceWith([camera()]);
+    const events: string[] = [];
+    queues.enqueueAndWait.mockImplementation(async () => {
+      events.push('stop-finished');
+      return true;
+    });
+    repository.deleteWithRecordings.mockImplementation(async () => {
+      events.push('metadata-deleted');
+      return true;
+    });
+
+    await expect(service.remove(7)).resolves.toBe(true);
+
+    expect(queues.enqueueAndWait).toHaveBeenCalledWith('recordings', 'stop-recording', { cameraId: 7 }, 5000);
+    expect(queues.enqueue).not.toHaveBeenCalled();
+    expect(events).toEqual(['stop-finished', 'metadata-deleted']);
   });
 
   it('derives recording status before the enabled flag for each plain camera object', async () => {

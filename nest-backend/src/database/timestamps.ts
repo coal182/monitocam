@@ -66,6 +66,12 @@ function signedOffset(minutes: number): string {
   return `${sign}${String(hours).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
 }
 
+/** Local wall clock used in fragment filenames, e.g. `2026-11-27_20-37`. */
+export function formatLocalMinute(date: Date, timeZone: string): string {
+  const clock = wallClock(date, timeZone);
+  return `${clock.year}-${clock.month}-${clock.day}_${clock.hour}-${clock.minute}`;
+}
+
 /** Metadata timestamps are ISO UTC with millisecond precision. */
 export function formatUtcTimestamp(date: Date): string {
   return date.toISOString();

@@ -16,6 +16,7 @@ import {
 import { readFile } from 'fs/promises';
 import { Response } from 'express';
 import { join } from 'path';
+import { positiveId } from '../common/positive-id';
 import { AppConfig, APP_CONFIG } from '../config/config.tokens';
 import { CameraValidationError, CameraWithStatus, CameraService } from './camera.service';
 
@@ -24,9 +25,12 @@ const SNAPSHOT_NOT_FOUND = { detail: 'No snapshot available' };
 
 type CameraBody = { name?: string; rtsp_url?: string; enabled?: boolean };
 
-function cameraId(value: string): number {
-  const id = Number(value);
-  return Number.isInteger(id) ? id : -1;
+function requireId(value: string): number {
+  const id = positiveId(value);
+  if (id === null) {
+    throw new HttpException(CAMERA_NOT_FOUND, HttpStatus.NOT_FOUND);
+  }
+  return id;
 }
 
 function requireValue<T>(value: T | null): T {
@@ -97,7 +101,7 @@ export class CamerasController {
     try {
       return serialize(
         requireValue(
-          await this.cameras.update(cameraId(id), {
+          await this.cameras.update(requireId(id), {
             name: body?.name,
             rtsp_url: body?.rtsp_url,
             enabled: body?.enabled,
@@ -112,21 +116,21 @@ export class CamerasController {
   @Post(':id/start/')
   @HttpCode(HttpStatus.OK)
   async start(@Param('id') id: string) {
-    const cameraIdValue = requireValue(await this.cameras.enqueueStart(cameraId(id)));
+    const cameraIdValue = requireValue(await this.cameras.enqueueStart(requireId(id)));
     return { status: 'recording', camera_id: cameraIdValue };
   }
 
   @Post(':id/stop/')
   @HttpCode(HttpStatus.OK)
   async stop(@Param('id') id: string) {
-    const cameraIdValue = requireValue(await this.cameras.enqueueStop(cameraId(id)));
+    const cameraIdValue = requireValue(await this.cameras.enqueueStop(requireId(id)));
     return { status: 'stopped', camera_id: cameraIdValue };
   }
 
   @Delete(':id/')
   @HttpCode(HttpStatus.NO_CONTENT)
   async remove(@Param('id') id: string): Promise<void> {
-    const deleted = await this.cameras.remove(cameraId(id));
+    const deleted = await this.cameras.remove(requireId(id));
     if (!deleted) {
       throw new HttpException(CAMERA_NOT_FOUND, HttpStatus.NOT_FOUND);
     }
@@ -139,18 +143,17 @@ export class CamerasController {
 
   @Get(':id/status/')
   async status(@Param('id') id: string) {
-    return requireValue(await this.cameras.statusFor(cameraId(id)));
+    return requireValue(await this.cameras.statusFor(requireId(id)));
   }
 
   @Get(':id/errors/')
   async errors(@Param('id') id: string) {
-    return requireValue(await this.cameras.errorsFor(cameraId(id)));
+    return requireValue(await this.cameras.errorsFor(requireId(id)));
   }
 
   @Get(':id/snapshot/')
   async snapshot(@Param('id') id: string, @Res() response: Response): Promise<void> {
-    const numericId = cameraId(id);
-    requireValue(await this.cameras.findById(numericId));
+    const numericId = requireValue(await this.cameras.findById(requireId(id))).id;
     const snapshotPath = join(
       this.config.recordingsPath,
       `camera_${numericId}`,
@@ -171,6 +174,6 @@ export class CamerasController {
 
   @Get(':id/')
   async findOne(@Param('id') id: string): Promise<ReturnType<typeof serialize>> {
-    return serialize(requireValue(await this.cameras.findById(cameraId(id))));
+    return serialize(requireValue(await this.cameras.findById(requireId(id))));
   }
 }

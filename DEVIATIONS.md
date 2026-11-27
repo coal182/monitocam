@@ -13,8 +13,10 @@ Django deletes a Camera's metadata but leaves its MP4/GIF files on the shared
 volume. Nest also removes the Camera's MP4 and GIF files when the Camera is
 deleted, so the filesystem is left clean.
 
-**Excluded from the response diff:** the script never calls
-`DELETE /api/cameras/{id}/`. Camera metadata endpoints are still compared.
+**Excluded from the response diff:** while `camera-media-deletion` is in
+`DEVIATION_EXCLUSIONS` (the default), the script does not call
+`DELETE /api/cameras/{id}/`. Removing that exclusion makes the script compare
+the DELETE response. Other camera metadata endpoints are always compared.
 
 ## 2. Range support is added on stream only
 

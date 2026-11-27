@@ -64,7 +64,7 @@ The diagram/table below describe the `django` profile. Plain
 | `nest-api` | `nest` | NestJS app | Port 8585, global `/api` prefix |
 | `nest-recorder` | `nest` | Recording worker | BullMQ `recordings`, concurrency 2 |
 | `nest-media` / `nest-scheduler` | `nest` | GIF / cleanup workers | BullMQ `media` / `maintenance`, concurrency 1 |
-| `nginx` | both | Reverse proxy + SPA | `API_UPSTREAM` selects backend; strips `/api/`, `proxy_buffering off` for SSE |
+| `nginx` | both | Reverse proxy + SPA | Detects Django/Nest via Docker DNS at start (`API_UPSTREAM` optional override); strips `/api/`, `proxy_buffering off` for SSE |
 
 ### Data Flow: Recording Lifecycle (Continuous Chain)
 
@@ -74,7 +74,7 @@ The diagram/table below describe the `django` profile. Plain
 4. `_wait_for_ffmpeg()` blocks until ffmpeg finishes (timeout: `FRAGMENT_DURATION + 300s`)
 5. On success: `_finalize_recording()` updates Recording record (`end_time`, `duration`, `size`), then `_generate_gif()` creates GIF synchronously
 6. `_chain_next_recording()` auto-starts next fragment if camera is still enabled
-7. On failure (returncode != 0): Recording is retained with `status=failed` and `error_message` (last 500 characters), then a 30s retry delay precedes the next attempt
+7. On failure (returncode != 0): Recording is retained with `status=failed`, then a 30s retry delay precedes the next attempt. Error text differs by stack: Django's recorder captures the **last 2000 characters** of ffmpeg stderr (`recorder.get_ffmpeg_error()`), but `_finalize_recording()` persists only the **last 500 characters** into `Recording.error_message`; Nest's recorder captures the same 2000 characters and persists the full 2000 into `error_message` (ticket #14). This is a documented implementation detail, not a new approved deviation.
 8. Recording status key set/deleted via `set_recording()` (published via Redis pub/sub); Django uses `recording:{id}`, Nest uses `nest:recording:{id}`
 
 ### Data Flow: GIF Generation
@@ -106,7 +106,7 @@ The diagram/table below describe the `django` profile. Plain
 | `RECORDINGS_PATH` | `/var/lib/monitocam/recordings` | `config/settings/base.py` |
 | `TIME_ZONE` | `Europe/Madrid` (configurable via env var) | `config/settings/base.py` / Nest config |
 | `JWT expiry` | 24 hours | Django `SIMPLE_JWT` / Nest config |
-| `DJANGO_SECRET_KEY` | Django JWT signing key | `config/settings/base.py` (`SECRET_KEY`) |
+| `DJANGO_SECRET_KEY` | Django `SECRET_KEY` / JWT signing key; falls back to `django-insecure-change-me-in-production` (Compose does not forward it) | `config/settings/base.py` (`SECRET_KEY`) |
 | `NEST_JWT_SECRET_KEY` | Nest-only JWT signing key | `nest-backend/src/config/app-config.ts` |
 | `NEST_REDIS_DB` | `1` | `docker-compose.yml` / Nest config |
 | `NEST_STATUS_CHANNEL` | `monitocam:status:nest` | `docker-compose.yml` / Nest config |
@@ -164,7 +164,7 @@ The diagram/table below describe the `django` profile. Plain
 | `DB_PASSWORD` | Yes | `postgres` | PostgreSQL password |
 | `AUTH_USERNAME` | Yes | `admin` | Login username |
 | `AUTH_PASSWORD` | Yes | `admin` | Login password |
-| `DJANGO_SECRET_KEY` | Yes | `django-insecure-change-me-in-production` | Django JWT signing key (`SECRET_KEY`) |
+| `DJANGO_SECRET_KEY` | No (app default) | `django-insecure-change-me-in-production` | Django `SECRET_KEY` / JWT signing key; Compose does not pass it |
 | `JWT_SECRET_KEY` | No | `change-me-in-production` | Legacy Compose variable; not read by Django |
 | `NEST_JWT_SECRET_KEY` | Yes (Nest) | `change-me-in-production` | Nest JWT signing key; invalidates Django Sessions |
 | `NEST_REDIS_DB` | No | `1` | Nest Redis DB; isolated from Django cache/broker |
@@ -280,7 +280,7 @@ monitocam/
 
 8. **UID 1000** — `Dockerfile.backend` runs as `appuser` with UID 1000 (not 1001). The shared recordings volume must be writable by that UID.
 
-9. **Nginx selects the API upstream** — `proxy_pass http://${API_UPSTREAM}/` strips `/api/` for Django (`api:8585`, so `/api/cameras/` → `/cameras/`) and preserves the Nest global prefix when `API_UPSTREAM=nest-api:8585/api`.
+9. **Nginx selects the API upstream** — at container start `scripts/nginx-upstream.sh` resolves Docker DNS (`api` for `--profile django`, `nest-api` for `--profile nest`) and exports `API_UPSTREAM`; `proxy_pass http://${API_UPSTREAM}/` strips `/api/` for Django (`api:8585`, so `/api/cameras/` → `/cameras/`) and preserves the Nest global prefix for Nest (`nest-api:8585/api`). An explicit `API_UPSTREAM` override wins; no `.env` edit is needed to switch profiles.
 
 10. **Trailing slashes required** — Django `APPEND_SLASH=True` (default). Frontend uses trailing slashes on all API calls. POST requests without trailing slash would 500.
 
@@ -294,9 +294,9 @@ monitocam/
 # Development (plain up starts only Redis + nginx)
 cp .env.example .env
 docker compose --profile django up -d
-# or: API_UPSTREAM=nest-api:8585/api docker compose --profile nest up -d
+# or: docker compose --profile nest up -d   (nginx detects the active backend)
 # Frontend: http://localhost:80
-# API direct: http://localhost:8585
+# API direct: Django http://localhost:8585 | Nest http://localhost:8585/api
 
 # Production
 cp .env.example .env
@@ -306,7 +306,7 @@ docker compose --profile django up -d
 
 # Rollback from Nest
 docker compose --profile nest down
-API_UPSTREAM=api:8585 docker compose --profile django up -d
+docker compose --profile django up -d
 cd backend && python -m pytest tests/ -q
 ```
 

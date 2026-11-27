@@ -2,10 +2,11 @@ import { Inject, Injectable, Module, OnModuleInit } from '@nestjs/common';
 import { AppConfigModule } from '../config/config.module';
 import { CleanupService } from '../recordings/cleanup.service';
 import { RecordingsModule } from '../recordings/recordings.module';
+import { CLEANUP_JOB_NAME } from '../state/job-names';
 import { StateModule } from '../state/state.module';
 import { JOB_QUEUES, JobQueues } from '../state/state.tokens';
 
-export const CLEANUP_JOB_NAME = 'cleanup';
+export { CLEANUP_JOB_NAME };
 export const CLEANUP_JOB_ID = 'cleanup-old-recordings-daily';
 export const CLEANUP_INTERVAL_MS = 86_400_000;
 export const CLEANUP_DAYS = 30;

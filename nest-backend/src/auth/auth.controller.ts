@@ -13,8 +13,7 @@ import {
 import { Request, Response } from 'express';
 import { AppConfig, APP_CONFIG } from '../config/config.tokens';
 import { Public } from './public.decorator';
-import { SessionUser } from './session.guard';
-import { SessionService } from './session.service';
+import { SessionClaims, SessionService } from './session.service';
 
 interface LoginBody {
   username?: unknown;
@@ -84,7 +83,7 @@ export class AuthController {
   }
 
   @Get('me/')
-  me(@Req() request: Request & { user?: SessionUser }) {
+  me(@Req() request: Request & { user?: SessionClaims }) {
     return { username: request.user?.username };
   }
 }

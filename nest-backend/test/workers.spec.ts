@@ -15,6 +15,9 @@ jest.mock('bullmq', () => ({
   Worker: jest.fn().mockImplementation(() => ({
     close: jest.fn().mockResolvedValue(undefined),
   })),
+  QueueEvents: jest.fn().mockImplementation(() => ({
+    close: jest.fn().mockResolvedValue(undefined),
+  })),
 }));
 
 function config(): AppConfig {
@@ -75,6 +78,34 @@ describe('BullMQ queue and worker isolation', () => {
         prefix: 'nest',
       });
     }
+  });
+
+  it('waits for a job result through QueueEvents and reports a timeout as false', async () => {
+    const waitUntilFinished = jest
+      .fn()
+      .mockResolvedValueOnce('done')
+      .mockRejectedValueOnce(new Error('timed out'));
+    const queueMock = Queue as jest.MockedClass<typeof Queue>;
+    queueMock.mockImplementationOnce(
+      () =>
+        ({
+          add: jest.fn().mockResolvedValue({ waitUntilFinished }),
+          close: jest.fn().mockResolvedValue(undefined),
+        }) as unknown as Queue,
+    );
+    const queues = new BullMQJobQueues(config());
+
+    await expect(queues.enqueueAndWait('recordings', 'stop-recording', { cameraId: 7 }, 5000)).resolves.toBe(true);
+    await expect(queues.enqueueAndWait('recordings', 'stop-recording', { cameraId: 7 }, 5000)).resolves.toBe(false);
+    expect(waitUntilFinished).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ close: expect.any(Function) }),
+      5000,
+    );
+
+    await queues.close();
+    const eventsMock = jest.requireMock('bullmq').QueueEvents as jest.Mock;
+    await expect(eventsMock.mock.results[0].value.close()).resolves.toBeUndefined();
   });
 
   it('uses concurrency 2 and lock/stall windows longer than the 2100-second fragment wait', () => {

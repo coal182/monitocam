@@ -49,7 +49,7 @@ describeReplicaSet('Mongo repository seam', () => {
     await connection.dropDatabase();
     await ensureMongoIndexes(connection);
     counter = new MongooseCounterRepository(models.counter);
-    cameras = new MongooseCameraRepository(models.camera, models.recording, counter, connection, config);
+    cameras = new MongooseCameraRepository(models.camera, models.recording, counter, connection);
     recordings = new MongooseRecordingRepository(models.recording, models.camera, counter, config, connection);
   });
 
@@ -277,8 +277,7 @@ describeReplicaSet('Mongo repository seam', () => {
 
     const result = await cameras.deleteWithRecordings(camera.id);
 
-    expect(result.deleted).toBe(true);
-    expect(result.recordings.map((item) => item.id).sort()).toEqual([first.id, second.id].sort());
+    expect(result).toBe(true);
     await expect(cameras.findById(camera.id)).resolves.toBeNull();
     await expect(recordings.findAll(camera.id)).resolves.toEqual([]);
   });

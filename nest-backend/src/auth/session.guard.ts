@@ -10,14 +10,9 @@ import { Reflector } from '@nestjs/core';
 import { Request, Response } from 'express';
 import { AppConfig, APP_CONFIG } from '../config/config.tokens';
 import { IS_PUBLIC_KEY } from './public.decorator';
-import { SessionService } from './session.service';
+import { SessionClaims, SessionService } from './session.service';
 
-export interface SessionUser {
-  user_id: number;
-  username: string;
-}
-
-type SessionRequest = Request & { cookies?: Record<string, string>; user?: SessionUser };
+type SessionRequest = Request & { cookies?: Record<string, string>; user?: SessionClaims };
 
 const UNAUTHORIZED_BODY = { detail: 'Authentication credentials were not provided.' };
 

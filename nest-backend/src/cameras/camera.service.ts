@@ -1,14 +1,22 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { rm } from 'fs/promises';
-import { basename, dirname, extname, join } from 'path';
-import { Camera, NewCamera } from '../database/domain/camera';
+import { Camera } from '../database/domain/camera';
 import {
   CAMERA_REPOSITORY,
   CameraRepository,
   RECORDING_REPOSITORY,
   RecordingRepository,
 } from '../database/repository.tokens';
+import { siblingGifPath } from '../recordings/recording-files';
+import {
+  START_RECORDING_JOB,
+  STOP_RECORDING_JOB,
+} from '../state/job-names';
 import { JOB_QUEUES, JobQueues, RECORDING_STATUS_STORE, RecordingStatusStore } from '../state/state.tokens';
+import { recordingIdSet } from './status-snapshot';
+
+/** Bound the delete request so an unavailable recorder cannot block it forever. */
+const STOP_JOB_TIMEOUT_MS = 5000;
 
 export type CameraStatus = 'recording' | 'stopped' | 'disabled';
 export type CameraWithStatus = Camera & { status: CameraStatus };
@@ -35,10 +43,6 @@ export interface CameraErrorRecord {
 
 function rawUtcIso(value: string): string {
   return value.endsWith('Z') ? `${value.slice(0, -1)}+00:00` : value;
-}
-
-function siblingGifPath(videoPath: string): string {
-  return join(dirname(videoPath), `${basename(videoPath, extname(videoPath))}.gif`);
 }
 
 async function removeMediaFiles(videoPath: string): Promise<void> {
@@ -95,6 +99,8 @@ function validateEnabled(value: unknown): boolean {
 
 @Injectable()
 export class CameraService {
+  private readonly logger = new Logger(CameraService.name);
+
   constructor(
     @Inject(CAMERA_REPOSITORY) private readonly cameras: CameraRepository,
     @Inject(RECORDING_REPOSITORY) private readonly recordings: RecordingRepository,
@@ -119,7 +125,7 @@ export class CameraService {
 
     const created = await this.cameras.create({ name, rtsp_url: rtspUrl, enabled });
     if (created.enabled) {
-      await this.queues.enqueue('recordings', 'start-recording', { cameraId: created.id });
+      await this.queues.enqueue('recordings', START_RECORDING_JOB, { cameraId: created.id });
     }
     const isRecording = await this.statuses.isRecording(created.id);
     return { ...created, status: this.deriveStatus(created, isRecording) };
@@ -131,7 +137,7 @@ export class CameraService {
       return [];
     }
     const events = await this.statuses.getAllStatuses(cameras.map((camera) => camera.id));
-    const recordingIds = new Set(events.filter((event) => event.isRecording).map((event) => event.cameraId));
+    const recordingIds = recordingIdSet(events);
     return cameras.map((camera) => ({
       ...camera,
       status: this.deriveStatus(camera, recordingIds.has(camera.id)),
@@ -167,13 +173,12 @@ export class CameraService {
     }
 
     const saved = await this.cameras.save(updated);
-    if (saved.enabled !== camera.enabled) {
-      await this.queues.enqueue(
-        'recordings',
-        saved.enabled ? 'start-recording' : 'stop-recording',
-        { cameraId: saved.id },
-      );
-    }
+    // Django's post_save signal re-evaluates recording state on every save.
+    await this.queues.enqueue(
+      'recordings',
+      saved.enabled ? START_RECORDING_JOB : STOP_RECORDING_JOB,
+      { cameraId: saved.id },
+    );
     const isRecording = await this.statuses.isRecording(saved.id);
     return { ...saved, status: this.deriveStatus(saved, isRecording) };
   }
@@ -183,13 +188,23 @@ export class CameraService {
     if (!camera) {
       return false;
     }
-    await this.queues.enqueue('recordings', 'stop-recording', { cameraId: camera.id });
+    const stopped = await this.queues.enqueueAndWait(
+      'recordings',
+      STOP_RECORDING_JOB,
+      { cameraId: camera.id },
+      STOP_JOB_TIMEOUT_MS,
+    );
+    if (!stopped) {
+      this.logger.warn(
+        `Stop job for camera ${camera.id} did not finish within ${STOP_JOB_TIMEOUT_MS}ms; ` +
+          'deleting metadata and files without a confirmed ffmpeg shutdown',
+      );
+    }
     const recordings = await this.recordings.findAll(camera.id);
     for (const recording of recordings) {
       await removeMediaFiles(recording.path);
     }
-    const result = await this.cameras.deleteWithRecordings(camera.id);
-    return result.deleted;
+    return this.cameras.deleteWithRecordings(camera.id);
   }
 
   async errorsFor(id: number): Promise<CameraErrorRecord[] | null> {
@@ -225,7 +240,7 @@ export class CameraService {
     if (!camera) {
       return null;
     }
-    await this.queues.enqueue('recordings', 'start-recording', { cameraId: camera.id });
+    await this.queues.enqueue('recordings', START_RECORDING_JOB, { cameraId: camera.id });
     return camera.id;
   }
 
@@ -234,7 +249,7 @@ export class CameraService {
     if (!camera) {
       return null;
     }
-    await this.queues.enqueue('recordings', 'stop-recording', { cameraId: camera.id });
+    await this.queues.enqueue('recordings', STOP_RECORDING_JOB, { cameraId: camera.id });
     return camera.id;
   }
 
@@ -244,7 +259,7 @@ export class CameraService {
       return [];
     }
     const events = await this.statuses.getAllStatuses(cameras.map((camera) => camera.id));
-    const recordingIds = new Set(events.filter((event) => event.isRecording).map((event) => event.cameraId));
+    const recordingIds = recordingIdSet(events);
     return cameras.map((camera) => ({
       id: camera.id,
       name: camera.name,

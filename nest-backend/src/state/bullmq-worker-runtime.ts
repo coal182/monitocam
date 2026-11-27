@@ -1,8 +1,8 @@
 import { Job, Worker, WorkerOptions } from 'bullmq';
 import { AppConfig } from '../config/config.tokens';
-import { JobQueueName } from './state.tokens';
+import { JobQueueName, QueueJob } from './state.tokens';
 
-export type QueueJobHandler = (job: { name: string; data: unknown }) => Promise<unknown>;
+export type QueueJobHandler = (job: QueueJob) => Promise<unknown>;
 
 /**
  * A 30-minute fragment plus its 300-second wait needs a lock and a stall

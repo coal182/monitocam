@@ -235,7 +235,7 @@ Frontend (EventSource + Session) ─GET /cameras/events/─▶ Nginx
 - **SimpleUser:** Lightweight Python object (`id=1`, `username` from env var) replacing Django's User model.
 - **Auth backend:** `EnvAuthBackend` — authenticates against environment variables, no DB query.
 - **Permissions:** `IsAuthenticated` default in DRF. Login, logout and health are public; SSE requires a Session.
-- **Nginx:** Reverse proxy hiding backend ports, only exposes port 80. `API_UPSTREAM` selects Django or Nest.
+- **Nginx:** Reverse proxy hiding backend ports, only exposes port 80. It detects Django or Nest via Docker DNS at startup; `API_UPSTREAM` is an optional override.
 
 ---
 
@@ -275,7 +275,7 @@ Frontend (EventSource + Session) ─GET /cameras/events/─▶ Nginx
 
 6. **Dynamic GIF speed** — `speed = video_duration / gif_target_duration`. Timelapse of the entire fragment duration. Timeout scales: `video_duration / speed + 120`.
 
-7. **Nginx selects the API upstream** — `proxy_pass http://${API_UPSTREAM}/` makes `/api/cameras/` reach Django as `/cameras/` (`api:8585`) or Nest as `/api/cameras/` (`nest-api:8585/api`).
+7. **Nginx selects the API upstream** — `scripts/nginx-upstream.sh` detects `api`/`nest-api` via Docker DNS at start and exports `API_UPSTREAM` (explicit override wins). `proxy_pass http://${API_UPSTREAM}/` makes `/api/cameras/` reach Django as `/cameras/` (`api:8585`) or Nest as `/api/cameras/` (`nest-api:8585/api`).
 
 8. **Tests without infrastructure** — Auto mocks for Celery `.delay()` and Redis cache in `conftest.py`. No Redis or Celery needed to run tests locally.
 
@@ -321,7 +321,7 @@ cd backend && python -m pytest tests/ -v
 
 ```bash
 docker compose --profile nest down
-API_UPSTREAM=api:8585 docker compose --profile django up -d
+docker compose --profile django up -d
 cd backend && python -m pytest tests/ -q
 ```
 
