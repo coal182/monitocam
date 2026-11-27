@@ -15,6 +15,8 @@ import {
   PROCESS_REGISTRY,
   PROCESS_SPAWNER,
   ProcessRegistry,
+  SNAPSHOT_DAEMON,
+  SnapshotDaemonLike,
 } from './worker.tokens';
 
 export const START_RECORDING_JOB = 'start-recording';
@@ -87,6 +89,7 @@ export class RecordingProcessor {
     @Inject(PROCESS_REGISTRY) private readonly registry: ProcessRegistry,
     @Inject(DELAY_PROVIDER) private readonly delay: DelayProvider,
     @Inject(GIF_SERVICE) private readonly gif: GifService,
+    @Inject(SNAPSHOT_DAEMON) private readonly snapshot: SnapshotDaemonLike,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -151,6 +154,7 @@ export class RecordingProcessor {
     const key = `recording:${cameraId}`;
     this.registry.register(key, process);
     await this.statuses.setRecording(cameraId, true);
+    await this.snapshot.start(cameraId, camera.rtsp_url);
 
     const recording = await this.recordings.create({
       camera: cameraId,
@@ -237,6 +241,7 @@ export class RecordingProcessor {
       await process.terminate();
       this.registry.unregister(key);
     }
+    await this.snapshot.stop(cameraId);
     await this.statuses.setRecording(cameraId, false);
 
     const open = (await this.recordings.findAll(cameraId))

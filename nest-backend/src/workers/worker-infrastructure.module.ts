@@ -4,12 +4,14 @@ import { PersistenceModule } from '../database/persistence.module';
 import { StateModule } from '../state/state.module';
 import { NodeGifService } from './gif.service';
 import { NodeProcessSpawner } from './process-spawner';
+import { SnapshotDaemon } from './snapshot.service';
 import {
   CLOCK,
   DELAY_PROVIDER,
   GIF_SERVICE,
   PROCESS_REGISTRY,
   PROCESS_SPAWNER,
+  SNAPSHOT_DAEMON,
   SystemClock,
   TimerDelay,
 } from './worker.tokens';
@@ -24,6 +26,8 @@ import { InMemoryProcessRegistry } from './worker-runtime';
     { provide: DELAY_PROVIDER, useClass: TimerDelay },
     { provide: CLOCK, useClass: SystemClock },
     { provide: GIF_SERVICE, useClass: NodeGifService },
+    SnapshotDaemon,
+    { provide: SNAPSHOT_DAEMON, useExisting: SnapshotDaemon },
   ],
   exports: [
     AppConfigModule,
@@ -34,6 +38,7 @@ import { InMemoryProcessRegistry } from './worker-runtime';
     DELAY_PROVIDER,
     CLOCK,
     GIF_SERVICE,
+    SNAPSHOT_DAEMON,
   ],
 })
 export class WorkerInfrastructureModule {}
