@@ -1,7 +1,11 @@
 import { Test } from '@nestjs/testing';
 import { CameraService } from '../src/cameras/camera.service';
 import { Camera } from '../src/database/domain/camera';
-import { CAMERA_REPOSITORY, CameraRepository } from '../src/database/repository.tokens';
+import {
+  CAMERA_REPOSITORY,
+  CameraRepository,
+  RECORDING_REPOSITORY,
+} from '../src/database/repository.tokens';
 import { RecordingStatusStore } from '../src/state/state.tokens';
 import { JOB_QUEUES, RECORDING_STATUS_STORE } from '../src/state/state.tokens';
 
@@ -49,20 +53,23 @@ async function serviceWith(
   service: CameraService;
   repository: jest.Mocked<CameraRepository>;
   statuses: jest.Mocked<RecordingStatusStore>;
+  recordings: { findFailedByCamera: jest.Mock };
   queues: { enqueue: jest.Mock; close: jest.Mock };
 }> {
   const repository = repositoryWith(cameras);
   const statuses = statusStoreWith(recordingIds);
+  const recordings = { findFailedByCamera: jest.fn().mockResolvedValue([]) };
   const queues = { enqueue: jest.fn().mockResolvedValue(undefined), close: jest.fn() };
   const moduleRef = await Test.createTestingModule({
     providers: [
       CameraService,
       { provide: CAMERA_REPOSITORY, useValue: repository },
+      { provide: RECORDING_REPOSITORY, useValue: recordings },
       { provide: RECORDING_STATUS_STORE, useValue: statuses },
       { provide: JOB_QUEUES, useValue: queues },
     ],
   }).compile();
-  return { service: moduleRef.get(CameraService), repository, statuses, queues };
+  return { service: moduleRef.get(CameraService), repository, statuses, recordings, queues };
 }
 
 describe('CameraService', () => {

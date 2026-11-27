@@ -1,5 +1,46 @@
-import { Body, Controller, Get, HttpCode, HttpException, HttpStatus, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Param,
+  Post,
+  Put,
+  Patch,
+  Res,
+} from '@nestjs/common';
+import { readFile } from 'fs/promises';
+import { Response } from 'express';
+import { join } from 'path';
+import { AppConfig, APP_CONFIG } from '../config/config.tokens';
 import { CameraValidationError, CameraWithStatus, CameraService } from './camera.service';
+
+const CAMERA_NOT_FOUND = { detail: 'No Camera matches the given query.' };
+const SNAPSHOT_NOT_FOUND = { detail: 'No snapshot available' };
+
+type CameraBody = { name?: string; rtsp_url?: string; enabled?: boolean };
+
+function cameraId(value: string): number {
+  const id = Number(value);
+  return Number.isInteger(id) ? id : -1;
+}
+
+function requireValue<T>(value: T | null): T {
+  if (value === null) {
+    throw new HttpException(CAMERA_NOT_FOUND, HttpStatus.NOT_FOUND);
+  }
+  return value;
+}
+
+function rethrowValidation(error: unknown): never {
+  if (error instanceof CameraValidationError) {
+    throw new HttpException({ [error.field]: [error.message] }, HttpStatus.BAD_REQUEST);
+  }
+  throw error;
+}
 
 function serialize(camera: CameraWithStatus) {
   return {
@@ -14,7 +55,10 @@ function serialize(camera: CameraWithStatus) {
 
 @Controller('cameras')
 export class CamerasController {
-  constructor(private readonly cameras: CameraService) {}
+  constructor(
+    private readonly cameras: CameraService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
 
   @Get('/')
   async list(): Promise<Array<ReturnType<typeof serialize>>> {
@@ -24,7 +68,7 @@ export class CamerasController {
 
   @Post('/')
   @HttpCode(HttpStatus.CREATED)
-  async create(@Body() body: { name?: string; rtsp_url?: string; enabled?: boolean }): Promise<ReturnType<typeof serialize>> {
+  async create(@Body() body: CameraBody): Promise<ReturnType<typeof serialize>> {
     try {
       return serialize(
         await this.cameras.create({
@@ -34,10 +78,89 @@ export class CamerasController {
         }),
       );
     } catch (error) {
-      if (error instanceof CameraValidationError) {
-        throw new HttpException({ [error.field]: [error.message] }, HttpStatus.BAD_REQUEST);
+      rethrowValidation(error);
+    }
+  }
+
+  @Put(':id/')
+  async replace(@Param('id') id: string, @Body() body: CameraBody): Promise<ReturnType<typeof serialize>> {
+    return this.applyUpdate(id, body);
+  }
+
+  @Patch(':id/')
+  async update(@Param('id') id: string, @Body() body: CameraBody): Promise<ReturnType<typeof serialize>> {
+    return this.applyUpdate(id, body);
+  }
+
+  private async applyUpdate(id: string, body: CameraBody): Promise<ReturnType<typeof serialize>> {
+    try {
+      return serialize(
+        requireValue(
+          await this.cameras.update(cameraId(id), {
+            name: body?.name,
+            rtsp_url: body?.rtsp_url,
+            enabled: body?.enabled,
+          }),
+        ),
+      );
+    } catch (error) {
+      rethrowValidation(error);
+    }
+  }
+
+  @Post(':id/start/')
+  @HttpCode(HttpStatus.OK)
+  async start(@Param('id') id: string) {
+    const cameraIdValue = requireValue(await this.cameras.enqueueStart(cameraId(id)));
+    return { status: 'recording', camera_id: cameraIdValue };
+  }
+
+  @Post(':id/stop/')
+  @HttpCode(HttpStatus.OK)
+  async stop(@Param('id') id: string) {
+    const cameraIdValue = requireValue(await this.cameras.enqueueStop(cameraId(id)));
+    return { status: 'stopped', camera_id: cameraIdValue };
+  }
+
+  @Get('statuses/')
+  async statuses() {
+    return this.cameras.statusesForAll();
+  }
+
+  @Get(':id/status/')
+  async status(@Param('id') id: string) {
+    return requireValue(await this.cameras.statusFor(cameraId(id)));
+  }
+
+  @Get(':id/errors/')
+  async errors(@Param('id') id: string) {
+    return requireValue(await this.cameras.errorsFor(cameraId(id)));
+  }
+
+  @Get(':id/snapshot/')
+  async snapshot(@Param('id') id: string, @Res() response: Response): Promise<void> {
+    const numericId = cameraId(id);
+    requireValue(await this.cameras.findById(numericId));
+    const snapshotPath = join(
+      this.config.recordingsPath,
+      `camera_${numericId}`,
+      'snapshot.jpg',
+    );
+    try {
+      const jpeg = await readFile(snapshotPath);
+      response.setHeader('Content-Type', 'image/jpeg');
+      response.send(jpeg);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        throw new HttpException(SNAPSHOT_NOT_FOUND, HttpStatus.NOT_FOUND);
       }
       throw error;
     }
+  }
+
+  @Get(':id/')
+  async findOne(@Param('id') id: string): Promise<ReturnType<typeof serialize>> {
+    return serialize(requireValue(await this.cameras.findById(cameraId(id))));
   }
 }

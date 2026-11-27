@@ -26,6 +26,8 @@ export interface RecordingWriteTransaction {
 /** Read/write seam for recordings; camera names are resolved inside the adapter. */
 export interface RecordingRepository {
   findAll(cameraId?: number): Promise<Recording[]>;
+  /** Newest failed fragments for one camera, capped at the requested limit. */
+  findFailedByCamera(cameraId: number, limit: number): Promise<Recording[]>;
   findById(id: number): Promise<Recording | null>;
   create(input: NewRecording): Promise<Recording>;
   save(recording: Recording): Promise<Recording>;
