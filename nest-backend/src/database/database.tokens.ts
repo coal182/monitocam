@@ -1,7 +1,4 @@
-/**
- * Storage seam for ticket 01. Ticket 02 adds config/Redis abstractions and
- * ticket 03 replaces the raw Mongoose connection with schema-aware modules.
- */
+/** Storage seam shared by health checks and the Mongoose persistence adapters. */
 export interface DatabaseProbe {
   ping(): Promise<boolean>;
 }
