@@ -83,6 +83,9 @@ test('Nest services use isolated Redis state and the shared recordings volume', 
   assert.match(environment.REDIS_URL, /:6379\/1$/);
   assert.equal(environment.NEST_REDIS_DB, '1');
   assert.equal(environment.NEST_QUEUE_PREFIX, 'nest');
+  assert.equal(environment.AUTH_USERNAME, 'admin');
+  assert.equal(environment.AUTH_PASSWORD, 'admin');
+  assert.equal(environment.NEST_COOKIE_SECURE, 'false');
   assert.equal(environment.RECORDINGS_PATH, '/var/lib/monitocam/recordings');
   assert.ok(
     api.volumes.some((volume) => volume.target === '/var/lib/monitocam/recordings' && volume.read_only !== true),
