@@ -1,8 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { existsSync, unlinkSync } from 'node:fs';
-import { basename, dirname, extname, join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { Recording } from '../database/domain/recording';
 import { RECORDING_REPOSITORY, RecordingRepository } from '../database/repository.tokens';
+import { removeRecordingFiles } from './recording-files';
 
 export const RECORDING_NOT_FOUND_DETAIL = 'No Recording matches the given query.';
 export const RECORDING_FILE_NOT_FOUND_DETAIL = 'Recording file not found';
@@ -16,16 +16,6 @@ export class RecordingNotFoundError extends Error {
 export class RecordingFileNotFoundError extends Error {
   constructor() {
     super(RECORDING_FILE_NOT_FOUND_DETAIL);
-  }
-}
-
-function siblingGifPath(videoPath: string): string {
-  return join(dirname(videoPath), `${basename(videoPath, extname(videoPath))}.gif`);
-}
-
-function removeIfExists(filePath: string): void {
-  if (existsSync(filePath)) {
-    unlinkSync(filePath);
   }
 }
 
@@ -57,8 +47,7 @@ export class RecordingsService {
 
   async remove(id: number): Promise<void> {
     const recording = await this.findById(id);
-    removeIfExists(recording.path);
-    removeIfExists(siblingGifPath(recording.path));
+    removeRecordingFiles(recording.path);
     await this.recordings.delete(id);
   }
 }

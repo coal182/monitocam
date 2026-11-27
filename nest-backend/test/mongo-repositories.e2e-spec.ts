@@ -50,7 +50,7 @@ describeReplicaSet('Mongo repository seam', () => {
     await ensureMongoIndexes(connection);
     counter = new MongooseCounterRepository(models.counter);
     cameras = new MongooseCameraRepository(models.camera, models.recording, counter, connection, config);
-    recordings = new MongooseRecordingRepository(models.recording, models.camera, counter, config);
+    recordings = new MongooseRecordingRepository(models.recording, models.camera, counter, config, connection);
   });
 
   it('ensures the numeric-id, camera and created_at indexes on an empty database', async () => {
@@ -156,6 +156,52 @@ describeReplicaSet('Mongo repository seam', () => {
     await expect(recordings.findAll(camera.id)).resolves.toEqual([
       expect.objectContaining({ camera_name: 'Renamed Door' }),
     ]);
+  });
+
+  it('selects and deletes older recordings inside one transaction', async () => {
+    const camera = await cameras.create({ name: 'Front Door', rtsp_url: 'rtsp://camera.local/stream', enabled: true });
+    const older = await recordings.create({
+      camera: camera.id,
+      filename: 'older.mp4',
+      path: '/tmp/camera_1/older.mp4',
+      status: 'completed',
+    });
+    await recordings.create({
+      camera: camera.id,
+      filename: 'newer.mp4',
+      path: '/tmp/camera_1/newer.mp4',
+      status: 'completed',
+    });
+    await models.recording.updateOne(
+      { id: older.id },
+      { $set: { created_at: new Date('2000-01-01T00:00:00.000Z') } },
+    );
+
+    const deleted = await recordings.withTransaction(async (transaction) => {
+      const matches = await transaction.findOlderThan(new Date('2020-01-01T00:00:00.000Z'));
+      return transaction.deleteMany(matches.map((item) => item.id));
+    });
+
+    expect(deleted).toBe(1);
+    await expect(recordings.findById(older.id)).resolves.toBeNull();
+    expect(await models.recording.countDocuments()).toBe(1);
+  });
+
+  it('rolls back recording deletion when transaction work fails', async () => {
+    const camera = await cameras.create({ name: 'Front Door', rtsp_url: 'rtsp://camera.local/stream', enabled: true });
+    await recordings.create({
+      camera: camera.id,
+      filename: 'kept.mp4',
+      path: '/tmp/camera_1/kept.mp4',
+      status: 'completed',
+    });
+
+    await expect(
+      recordings.withTransaction(async () => {
+        throw new Error('abort cleanup');
+      }),
+    ).rejects.toThrow('abort cleanup');
+    expect(await models.recording.countDocuments()).toBe(1);
   });
 
   it('deletes a camera and its recordings in one transaction', async () => {

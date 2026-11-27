@@ -17,6 +17,12 @@ export interface CameraDeletionResult {
   recordings: Recording[];
 }
 
+/** Transaction-scoped recording writes; the adapter owns the Mongo session. */
+export interface RecordingWriteTransaction {
+  findOlderThan(cutoff: Date): Promise<Recording[]>;
+  deleteMany(ids: number[]): Promise<number>;
+}
+
 /** Read/write seam for recordings; camera names are resolved inside the adapter. */
 export interface RecordingRepository {
   findAll(cameraId?: number): Promise<Recording[]>;
@@ -25,6 +31,7 @@ export interface RecordingRepository {
   save(recording: Recording): Promise<Recording>;
   delete(id: number): Promise<boolean>;
   deleteByCamera(cameraId: number): Promise<number>;
+  withTransaction<T>(work: (transaction: RecordingWriteTransaction) => Promise<T>): Promise<T>;
 }
 
 /** Atomic numeric identifier allocator backed by a counter document. */

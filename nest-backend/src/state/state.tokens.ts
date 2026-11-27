@@ -17,6 +17,14 @@ export type JobQueueName = 'recordings' | 'media' | 'maintenance';
 
 export interface JobQueues {
   enqueue(queue: JobQueueName, jobName: string, data: unknown): Promise<void>;
+  /** Idempotent repeatable registration keyed by `jobId`, so startup is safe. */
+  registerRepeatable(
+    queue: JobQueueName,
+    jobName: string,
+    data: unknown,
+    intervalMs: number,
+    jobId: string,
+  ): Promise<void>;
   close(): Promise<void>;
 }
 
