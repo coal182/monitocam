@@ -239,14 +239,52 @@ services:
       redis:
         condition: service_healthy
 
-  harness-placeholder:
-    image: busybox:1.36
+  # Synthetic RTSP camera for manual pipeline verification. Default MediaMTX
+  # settings accept anonymous publish/play on the internal Compose network.
+  harness-rtsp:
+    image: bluenviron/mediamtx:latest
     profiles:
       - harness
+
+  # Continuously publishes a moving test pattern as path /test. restart makes
+  # the publisher reconnect if the RTSP server restarts.
+  harness-publisher:
+    image: linuxserver/ffmpeg:latest
+    profiles:
+      - harness
+    entrypoint:
+      - /usr/bin/ffmpeg
+    depends_on:
+      - harness-rtsp
+    restart: unless-stopped
     command:
-      - echo
-      - "RTSP harness service is added in ticket 15; profile declared here only"
-    restart: "no"
+      - -nostdin
+      - -re
+      - -f
+      - lavfi
+      - -i
+      - testsrc2=size=640x360:rate=15
+      - -f
+      - lavfi
+      - -i
+      - sine=frequency=1000:sample_rate=44100
+      - -c:v
+      - libx264
+      - -preset
+      - ultrafast
+      - -tune
+      - zerolatency
+      - -pix_fmt
+      - yuv420p
+      - -c:a
+      - aac
+      - -b:a
+      - 64k
+      - -rtsp_transport
+      - tcp
+      - -f
+      - rtsp
+      - ${HARNESS_RTSP_URL:-rtsp://harness-rtsp:8554/test}
 
   certbot:
     image: certbot/certbot
