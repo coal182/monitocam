@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Test } from '@nestjs/testing';
 import { AppConfig, APP_CONFIG } from '../src/config/config.tokens';
-import { NodeGifService, gifPathFor } from '../src/workers/gif.service';
+import { siblingGifPath } from '../src/recordings/recording-files';
+import { NodeGifService } from '../src/workers/gif.service';
 import { ManagedProcess } from '../src/workers/process-spawner';
 import { PROCESS_SPAWNER } from '../src/workers/worker.tokens';
 
@@ -68,7 +69,7 @@ describe('NodeGifService', () => {
   it('generates a GIF beside the video with the palette filter, speed and timeout', async () => {
     const process = fakeProcess(0);
     const { service, spawner } = await serviceWith(process);
-    const output = gifPathFor(videoPath);
+    const output = siblingGifPath(videoPath);
     writeFileSync(output, Buffer.from('GIF89a'));
 
     await expect(service.generate(videoPath, undefined, 1800, 30, 24)).resolves.toBe(output);
@@ -92,7 +93,7 @@ describe('NodeGifService', () => {
   it('clamps short fragments to speed 1 and the 300-second timeout', async () => {
     const process = fakeProcess(0);
     const { service, spawner } = await serviceWith(process);
-    const output = gifPathFor(videoPath);
+    const output = siblingGifPath(videoPath);
     writeFileSync(output, Buffer.from('GIF89a'));
 
     await service.generate(videoPath, undefined, 10, 30, 24);

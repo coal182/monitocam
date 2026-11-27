@@ -15,8 +15,25 @@ export interface RecordingStatusStore {
 
 export type JobQueueName = 'recordings' | 'media' | 'maintenance';
 
+/** Duck-typed BullMQ job so tests need no BullMQ Job instance. */
+export interface QueueJob {
+  name: string;
+  data: unknown;
+}
+
 export interface JobQueues {
   enqueue(queue: JobQueueName, jobName: string, data: unknown): Promise<void>;
+  /**
+   * Enqueue and wait for the job result, bounded by `timeoutMs`.
+   * Returns false when the timeout expires so callers can report the
+   * limitation instead of blocking indefinitely on an unavailable worker.
+   */
+  enqueueAndWait(
+    queue: JobQueueName,
+    jobName: string,
+    data: unknown,
+    timeoutMs: number,
+  ): Promise<boolean>;
   /** Idempotent repeatable registration keyed by `jobId`, so startup is safe. */
   registerRepeatable(
     queue: JobQueueName,

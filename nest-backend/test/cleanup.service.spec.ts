@@ -2,8 +2,6 @@ import { Test } from '@nestjs/testing';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AppConfig } from '../src/config/app-config';
-import { APP_CONFIG } from '../src/config/config.tokens';
 import { Recording } from '../src/database/domain/recording';
 import { RECORDING_REPOSITORY, RecordingRepository } from '../src/database/repository.tokens';
 import { CleanupService } from '../src/recordings/cleanup.service';
@@ -49,13 +47,8 @@ function fakeRepository(matches: Recording[]) {
 }
 
 async function serviceWith(repository: Record<string, jest.Mock>): Promise<CleanupService> {
-  const config = { timeZone: 'Europe/Madrid' } as AppConfig;
   const moduleRef = await Test.createTestingModule({
-    providers: [
-      CleanupService,
-      { provide: RECORDING_REPOSITORY, useValue: repository },
-      { provide: APP_CONFIG, useValue: config },
-    ],
+    providers: [CleanupService, { provide: RECORDING_REPOSITORY, useValue: repository }],
   }).compile();
   return moduleRef.get(CleanupService);
 }
@@ -65,7 +58,7 @@ describe('CleanupService', () => {
     jest.useRealTimers();
   });
 
-  it('reports the repository count and uses a cutoff in the configured time zone', async () => {
+  it('reports the repository count and uses an absolute cutoff offset by the requested days', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-03-29T01:00:00.000Z'));
     const { repository, transaction } = fakeRepository([
       recording(1, '/tmp/old-1.mp4'),

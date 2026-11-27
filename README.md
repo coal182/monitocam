@@ -30,9 +30,11 @@ IP camera video surveillance system with continuous recording and animated GIF p
 cp .env.example .env
 # Plain `docker compose up -d` starts only Redis + nginx. Pick a backend:
 docker compose --profile django up -d    # Django rollback stack
-# or: API_UPSTREAM=nest-api:8585/api docker compose --profile nest up -d
+# or: docker compose --profile nest up -d # Nest stack
 
-# API direct (either profile): http://localhost:8585
+# nginx detects the active backend; no API_UPSTREAM edit is needed.
+# API direct: Django http://localhost:8585  |  Nest http://localhost:8585/api
+# API via nginx (either profile): http://localhost/api/
 # Frontend: http://localhost:80
 # Health: http://localhost/health/
 ```
@@ -50,7 +52,7 @@ docker compose --profile django up -d
 
 ```bash
 docker compose --profile nest down
-API_UPSTREAM=api:8585 docker compose --profile django up -d
+docker compose --profile django up -d
 cd backend && python -m pytest tests/ -q
 ```
 
@@ -64,11 +66,13 @@ no Django code or frontend change is required for rollback. See
 ### Environment Variables (.env)
 
 ```bash
-API_UPSTREAM=api:8585                    # nest-api:8585/api for the nest profile
+# API_UPSTREAM=api:8585                  # optional override; nginx auto-detects
 DB_PASSWORD=postgres
 AUTH_USERNAME=admin
 AUTH_PASSWORD=admin
-DJANGO_SECRET_KEY=change-me-in-production  # actual Django JWT signing key
+# Django falls back to `django-insecure-change-me-in-production`; Compose does
+# not forward DJANGO_SECRET_KEY to its Django services.
+DJANGO_SECRET_KEY=change-me-in-production
 NEST_JWT_SECRET_KEY=change-me-in-production # Nest-only signing key
 # NEST_REDIS_DB=1
 # NEST_STATUS_CHANNEL=monitocam:status:nest
@@ -77,8 +81,9 @@ NEST_JWT_SECRET_KEY=change-me-in-production # Nest-only signing key
 ```
 
 `JWT_SECRET_KEY` is still forwarded by Compose for compatibility, but Django
-reads `DJANGO_SECRET_KEY` into `SECRET_KEY`; it does not sign JWTs with
-`JWT_SECRET_KEY`.
+reads `DJANGO_SECRET_KEY` into `SECRET_KEY` (default:
+`django-insecure-change-me-in-production`) and does not sign JWTs with
+`JWT_SECRET_KEY`. Nest uses `NEST_JWT_SECRET_KEY` exclusively.
 
 ### Recording Settings
 
@@ -121,7 +126,7 @@ TIME_ZONE = "Europe/Madrid"
 | `nest-recorder` | `nest` | Recording worker | BullMQ `recordings`, concurrency 2 |
 | `nest-media` | `nest` | GIF worker | BullMQ `media`, concurrency 1 |
 | `nest-scheduler` | `nest` | Cleanup scheduler | BullMQ `maintenance`, concurrency 1 |
-| `nginx` | both | Reverse proxy + SPA | `API_UPSTREAM` toggles backend; strips `/api/` prefix |
+| `nginx` | both | Reverse proxy + SPA | Detects the active backend via Docker DNS; `API_UPSTREAM` is an optional override |
 
 ## API Endpoints
 

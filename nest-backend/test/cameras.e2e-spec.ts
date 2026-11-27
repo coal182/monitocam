@@ -84,7 +84,7 @@ async function appWithCameras(
   };
   recordings: { findFailedByCamera: jest.Mock; findAll: jest.Mock };
   statuses: { getAllStatuses: jest.Mock; isRecording: jest.Mock; setRecording: jest.Mock };
-  queues: { enqueue: jest.Mock; close: jest.Mock };
+  queues: { enqueue: jest.Mock; enqueueAndWait: jest.Mock; close: jest.Mock };
 }> {
   const repository = {
     findAll: jest.fn().mockResolvedValue(cameras),
@@ -128,7 +128,11 @@ async function appWithCameras(
     isRecording: jest.fn().mockImplementation(async (id: number) => (options.recordingIds ?? []).includes(id)),
     setRecording: jest.fn().mockResolvedValue(undefined),
   };
-  const queues = { enqueue: jest.fn().mockResolvedValue(undefined), close: jest.fn() };
+  const queues = {
+    enqueue: jest.fn().mockResolvedValue(undefined),
+    enqueueAndWait: jest.fn().mockResolvedValue(true),
+    close: jest.fn(),
+  };
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(APP_CONFIG)
     .useValue({ ...loadConfig(), recordingsPath: options.recordingsPath ?? loadConfig().recordingsPath })
@@ -322,7 +326,7 @@ describe('DELETE /api/cameras/{id}/', () => {
       const response = await agent.delete('/api/cameras/999/').expect(404);
 
       expect(response.text).toBe('{"detail":"No Camera matches the given query."}');
-      expect(queues.enqueue).not.toHaveBeenCalled();
+      expect(queues.enqueueAndWait).not.toHaveBeenCalled();
       expect(recordings.findAll).not.toHaveBeenCalled();
       expect(repository.deleteWithRecordings).not.toHaveBeenCalled();
     } finally {
@@ -330,7 +334,7 @@ describe('DELETE /api/cameras/{id}/', () => {
     }
   });
 
-  it('stops recording, removes MP4 and GIF files, then deletes metadata transactionally', async () => {
+  it('waits for the stop job, removes MP4 and GIF files, then deletes metadata transactionally', async () => {
     const recordingsPath = await mkdtemp(join(tmpdir(), 'monitocam-camera-delete-'));
     const cameraDir = join(recordingsPath, 'camera_4');
     const mp4Path = join(cameraDir, 'FrontDoor_2026-11-27_20-37.mp4');
@@ -347,8 +351,9 @@ describe('DELETE /api/cameras/{id}/', () => {
 
     const { app, repository, recordings, queues } = await appWithCameras([CAMERA], { recordingsPath });
     const events: string[] = [];
-    queues.enqueue.mockImplementation(async () => {
-      events.push('enqueue');
+    queues.enqueueAndWait.mockImplementation(async () => {
+      events.push('stop-finished');
+      return true;
     });
     recordings.findAll.mockImplementation(async (cameraId?: number) => {
       events.push('findAll');
@@ -356,7 +361,7 @@ describe('DELETE /api/cameras/{id}/', () => {
     });
     repository.deleteWithRecordings.mockImplementation(async (cameraId: number) => {
       events.push('deleteWithRecordings');
-      return { deleted: true, recordings: cameraId === 4 ? [recording] : [] };
+      return true;
     });
 
     try {
@@ -364,8 +369,8 @@ describe('DELETE /api/cameras/{id}/', () => {
       const response = await agent.delete('/api/cameras/4/').expect(204);
 
       expect(response.text).toBe('');
-      expect(events).toEqual(['enqueue', 'findAll', 'deleteWithRecordings']);
-      expect(queues.enqueue).toHaveBeenCalledWith('recordings', 'stop-recording', { cameraId: 4 });
+      expect(events).toEqual(['stop-finished', 'findAll', 'deleteWithRecordings']);
+      expect(queues.enqueueAndWait).toHaveBeenCalledWith('recordings', 'stop-recording', { cameraId: 4 }, 5000);
       expect(recordings.findAll).toHaveBeenCalledWith(4);
       expect(repository.deleteWithRecordings).toHaveBeenCalledWith(4);
       expect(existsSync(mp4Path)).toBe(false);
@@ -552,7 +557,7 @@ describe('PUT and PATCH /api/cameras/{id}/', () => {
     }
   });
 
-  it('updates name and URL without enqueueing when the enabled flag is unchanged', async () => {
+  it('re-evaluates recording state on a plain metadata save and enqueues start', async () => {
     const { app, repository, queues } = await appWithCameras([CAMERA]);
     try {
       const agent = await login(app);
@@ -567,7 +572,22 @@ describe('PUT and PATCH /api/cameras/{id}/', () => {
         name: 'Renamed Door',
         rtsp_url: 'rtsp://camera.local/new',
       });
-      expect(queues.enqueue).not.toHaveBeenCalled();
+      expect(queues.enqueue).toHaveBeenCalledTimes(1);
+      expect(queues.enqueue).toHaveBeenCalledWith('recordings', 'start-recording', { cameraId: 4 });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('re-evaluates a disabled camera on a plain metadata save and enqueues stop', async () => {
+    const { app, queues } = await appWithCameras([{ ...CAMERA, enabled: false }]);
+    try {
+      const agent = await login(app);
+      const response = await agent.patch('/api/cameras/4/').send({ name: 'Renamed Door' }).expect(200);
+
+      expect(response.body.enabled).toBe(false);
+      expect(queues.enqueue).toHaveBeenCalledTimes(1);
+      expect(queues.enqueue).toHaveBeenCalledWith('recordings', 'stop-recording', { cameraId: 4 });
     } finally {
       await app.close();
     }

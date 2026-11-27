@@ -23,10 +23,12 @@ docker compose logs celery-worker       # Django worker logs
 ```
 
 - Frontend: `http://localhost:80`
-- API direct (either profile): `http://localhost:8585`
+- API direct: Django `http://localhost:8585`, Nest `http://localhost:8585/api`
+  (global `/api` prefix); both reach the same API via `http://localhost/api/`
 - Health: `http://localhost/health/`
+- nginx detects the active backend via Docker DNS at start; `API_UPSTREAM` is an optional override
 - Rollback to Django: `docker compose --profile nest down` then
-  `API_UPSTREAM=api:8585 docker compose --profile django up -d`
+  `docker compose --profile django up -d`
 - Approved behavioral differences and the HTTP comparison script:
   `DEVIATIONS.md` and `scripts/response-diff.sh --help`
 

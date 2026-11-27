@@ -8,13 +8,8 @@ export interface CameraRepository {
   create(input: NewCamera): Promise<Camera>;
   save(camera: Camera): Promise<Camera>;
   delete(id: number): Promise<boolean>;
-  deleteWithRecordings(id: number): Promise<CameraDeletionResult>;
-}
-
-export interface CameraDeletionResult {
-  deleted: boolean;
-  /** Plain recordings as they existed before deletion. */
-  recordings: Recording[];
+  /** Deletes the Camera and its Recording documents in one transaction. */
+  deleteWithRecordings(id: number): Promise<boolean>;
 }
 
 /** Transaction-scoped recording writes; the adapter owns the Mongo session. */

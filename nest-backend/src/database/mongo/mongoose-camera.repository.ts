@@ -1,15 +1,13 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { ClientSession, Connection, Model } from 'mongoose';
-import { AppConfig, APP_CONFIG } from '../../config/config.tokens';
 import { MONGOOSE_CONNECTION } from '../database.tokens';
 import { Camera, NewCamera } from '../domain/camera';
 import {
-  CameraDeletionResult,
   CameraRepository,
   CounterRepository,
   COUNTER_REPOSITORY,
 } from '../repository.tokens';
-import { mapCameraDocument, mapRecordingDocument, resolveCameraNames } from './mappers';
+import { mapCameraDocument } from './mappers';
 import { CameraDocument, RecordingDocument } from './models';
 import { CAMERA_MODEL, RECORDING_MODEL } from './mongo.tokens';
 
@@ -20,7 +18,6 @@ export class MongooseCameraRepository implements CameraRepository {
     @Inject(RECORDING_MODEL) private readonly recordings: Model<RecordingDocument>,
     @Inject(COUNTER_REPOSITORY) private readonly counter: CounterRepository,
     @Inject(MONGOOSE_CONNECTION) private readonly connection: Connection,
-    @Optional() @Inject(APP_CONFIG) private readonly config?: AppConfig,
   ) {}
 
   async findAll(): Promise<Camera[]> {
@@ -59,34 +56,27 @@ export class MongooseCameraRepository implements CameraRepository {
   }
 
   /** Metadata-only deletion is atomic; media files are handled by the service. */
-  async deleteWithRecordings(id: number): Promise<CameraDeletionResult> {
+  async deleteWithRecordings(id: number): Promise<boolean> {
     const session = await this.connection.startSession();
-    let result: CameraDeletionResult = { deleted: false, recordings: [] };
+    let deleted = false;
     try {
       await session.withTransaction(async () => {
-        result = await this.deleteWithinSession(id, session);
+        deleted = await this.deleteWithinSession(id, session);
       });
     } finally {
       await session.endSession();
     }
-    return result;
+    return deleted;
   }
 
-  private async deleteWithinSession(id: number, session: ClientSession): Promise<CameraDeletionResult> {
+  private async deleteWithinSession(id: number, session: ClientSession): Promise<boolean> {
     const camera = await this.cameras.findOne({ id }).session(session).exec();
     if (!camera) {
-      return { deleted: false, recordings: [] };
+      return false;
     }
-
-    const documents = await this.recordings.find({ camera: id }).session(session).exec();
-    const names = await resolveCameraNames(this.cameras, [id], session);
-    const timeZone = this.config?.timeZone ?? 'UTC';
-    const recordings = documents.map((document) =>
-      mapRecordingDocument(document, names.get(id), timeZone),
-    );
 
     await this.recordings.deleteMany({ camera: id }).session(session).exec();
     await this.cameras.deleteOne({ _id: camera._id }).session(session).exec();
-    return { deleted: true, recordings };
+    return true;
   }
 }

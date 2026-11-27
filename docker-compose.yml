@@ -142,11 +142,21 @@ services:
     ports:
       - "80:80"
     environment:
-      # api:8585 for the django profile, nest-api:8585/api for the nest profile.
-      API_UPSTREAM: ${API_UPSTREAM:-api:8585}
+      # Empty = auto-detect the running backend via Docker DNS at start.
+      # Set explicitly only to override the detected upstream.
+      API_UPSTREAM: ${API_UPSTREAM-}
     volumes:
       - ./nginx.conf:/etc/nginx/templates/default.conf.template:ro
+      - ./scripts/nginx-upstream.sh:/usr/local/bin/monitocam-nginx-upstream:ro
       - /mnt/usb/monitocam:/var/lib/monitocam/recordings:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        API_UPSTREAM="$(monitocam-nginx-upstream)"
+        export API_UPSTREAM
+        echo "nginx API upstream: $${API_UPSTREAM}"
+        exec /docker-entrypoint.sh nginx -g 'daemon off;'
     # No depends_on: either backend may be disabled by its Compose profile.
     # The official nginx entrypoint renders /etc/nginx/templates/*.template at start.
     restart: unless-stopped

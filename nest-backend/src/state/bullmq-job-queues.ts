@@ -1,5 +1,5 @@
 import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
-import { Queue } from 'bullmq';
+import { Queue, QueueEvents } from 'bullmq';
 import { AppConfig, APP_CONFIG } from '../config/config.tokens';
 import { JobQueueName, JobQueues } from './state.tokens';
 
@@ -10,6 +10,7 @@ import { JobQueueName, JobQueues } from './state.tokens';
 @Injectable()
 export class BullMQJobQueues implements JobQueues, OnModuleDestroy {
   private readonly queues = new Map<JobQueueName, Queue>();
+  private readonly events = new Map<JobQueueName, QueueEvents>();
 
   constructor(@Inject(APP_CONFIG) private readonly config: AppConfig) {}
 
@@ -26,8 +27,38 @@ export class BullMQJobQueues implements JobQueues, OnModuleDestroy {
     return queue;
   }
 
+  private getQueueEvents(name: JobQueueName): QueueEvents {
+    const existing = this.events.get(name);
+    if (existing) {
+      return existing;
+    }
+    const events = new QueueEvents(name, {
+      connection: { url: this.config.redis.url },
+      prefix: this.config.redis.queuePrefix,
+    });
+    this.events.set(name, events);
+    return events;
+  }
+
   async enqueue(queue: JobQueueName, jobName: string, data: unknown): Promise<void> {
     await this.getQueue(queue).add(jobName, data);
+  }
+
+  async enqueueAndWait(
+    queue: JobQueueName,
+    jobName: string,
+    data: unknown,
+    timeoutMs: number,
+  ): Promise<boolean> {
+    const job = await this.getQueue(queue).add(jobName, data);
+    try {
+      await job.waitUntilFinished(this.getQueueEvents(queue), timeoutMs);
+      return true;
+    } catch {
+      // BullMQ rejects waitUntilFinished when the deadline expires. The caller
+      // decides how to report a worker that did not finish in time.
+      return false;
+    }
   }
 
   async registerRepeatable(
@@ -46,7 +77,9 @@ export class BullMQJobQueues implements JobQueues, OnModuleDestroy {
 
   async close(): Promise<void> {
     await Promise.all([...this.queues.values()].map((queue) => queue.close()));
+    await Promise.all([...this.events.values()].map((events) => events.close()));
     this.queues.clear();
+    this.events.clear();
   }
 
   async onModuleDestroy(): Promise<void> {

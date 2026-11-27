@@ -47,7 +47,7 @@ function serialize(recording: Recording) {
   };
 }
 
-function notFound(error: unknown): never {
+function throwNotFound(error: unknown): never {
   if (
     error instanceof RecordingNotFoundError ||
     error instanceof RecordingFileNotFoundError ||
@@ -101,7 +101,7 @@ export class RecordingsController {
     try {
       return serialize(await this.recordings.findById(Number(id)));
     } catch (error) {
-      return notFound(error);
+      return throwNotFound(error);
     }
   }
 
@@ -115,7 +115,7 @@ export class RecordingsController {
     try {
       file = await this.recordings.getFile(Number(id));
     } catch (error) {
-      notFound(error);
+      throwNotFound(error);
     }
 
     const size = statSync(file.path).size;
@@ -153,7 +153,7 @@ export class RecordingsController {
     try {
       file = await this.recordings.getFile(Number(id));
     } catch (error) {
-      notFound(error);
+      throwNotFound(error);
     }
 
     response.set({
@@ -179,7 +179,7 @@ export class RecordingsController {
     try {
       result = await this.gifs.prepare(Number(id), missingDetail);
     } catch (error) {
-      notFound(error);
+      throwNotFound(error);
     }
 
     if (result.kind === 'generating') {
@@ -213,7 +213,7 @@ export class RecordingsController {
     try {
       await this.recordings.remove(Number(id));
     } catch (error) {
-      notFound(error);
+      throwNotFound(error);
     }
   }
 }

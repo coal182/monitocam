@@ -2,6 +2,7 @@ import { Controller, Get, Inject, OnModuleDestroy, Res } from '@nestjs/common';
 import { Response } from 'express';
 import { CAMERA_REPOSITORY, CameraRepository } from '../database/repository.tokens';
 import { RECORDING_STATUS_STORE, RecordingStatusStore } from '../state/state.tokens';
+import { recordingIdSet } from './status-snapshot';
 
 const KEEPALIVE_INTERVAL_MS = 30_000;
 const KEEPALIVE = ': keepalive\n\n';
@@ -75,9 +76,7 @@ export class CameraEventsController implements OnModuleDestroy {
 
     const cameras = await this.cameras.findAll();
     const active = await this.statuses.getAllStatuses(cameras.map((camera) => camera.id));
-    const recordingIds = new Set(
-      active.filter((event) => event.isRecording).map((event) => event.cameraId),
-    );
+    const recordingIds = recordingIdSet(active);
     const snapshot = cameras.map((camera) => ({
       id: camera.id,
       is_recording: recordingIds.has(camera.id),

@@ -1,22 +1,19 @@
 import { existsSync } from 'node:fs';
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { positiveId } from '../common/positive-id';
 import { AppConfig, APP_CONFIG } from '../config/config.tokens';
 import { RECORDING_REPOSITORY, RecordingRepository } from '../database/repository.tokens';
-import { GENERATE_GIF_JOB, GenerateGifJobData } from '../state/job-names';
-import { GifService, gifPathFor } from './gif.service';
+import { siblingGifPath } from '../recordings/recording-files';
+import { GENERATE_GIF_JOB } from '../state/job-names';
+import { QueueJob } from '../state/state.tokens';
+import { GifService } from './gif.service';
 import { GIF_SERVICE } from './worker.tokens';
-
-export interface MediaQueueJob {
-  name: string;
-  data: unknown;
-}
 
 function recordingIdFrom(data: unknown): number | null {
   if (typeof data !== 'object' || data === null) {
     return null;
   }
-  const recordingId = (data as GenerateGifJobData).recordingId;
-  return Number.isInteger(recordingId) && (recordingId as number) > 0 ? recordingId : null;
+  return positiveId((data as { recordingId: unknown }).recordingId);
 }
 
 /** Media queue processor: on-demand GIF generation for one recording. */
@@ -30,7 +27,7 @@ export class MediaProcessor {
     @Inject(GIF_SERVICE) private readonly gif: GifService,
   ) {}
 
-  async process(job: MediaQueueJob): Promise<boolean> {
+  async process(job: QueueJob): Promise<boolean> {
     if (job.name !== GENERATE_GIF_JOB) {
       this.logger.warn(`Unknown media job ${job.name}`);
       return false;
@@ -46,7 +43,7 @@ export class MediaProcessor {
       this.logger.warn(`Recording ${recordingId} not found`);
       return false;
     }
-    if (existsSync(gifPathFor(recording.path))) {
+    if (existsSync(siblingGifPath(recording.path))) {
       return true;
     }
 

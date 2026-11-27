@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { readFileSync } = require('node:fs');
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -151,15 +152,61 @@ test('harness RTSP URL is documented for camera creation and manual verification
   assert.match(readme, /fragment/i);
 });
 
-test('nginx API upstream comes from one variable with a Django-compatible default', () => {
-  const config = composeConfig();
-  const nginx = config.services.nginx;
-  assert.equal(nginx.environment.API_UPSTREAM, 'api:8585');
-  assert.equal(nginx.command, null, 'official nginx entrypoint renders templates at start');
-  assert.ok(
-    nginx.volumes.some((volume) => volume.target === '/etc/nginx/templates/default.conf.template'),
-    'nginx must render the upstream template at container start',
-  );
+test('nginx auto-detects the active backend without an .env edit', () => {
+  const plain = composeConfig().services.nginx;
+  const django = composeConfig(['django']).services.nginx;
+  const nest = composeConfig(['nest']).services.nginx;
+  for (const nginx of [plain, django, nest]) {
+    assert.equal(nginx.environment.API_UPSTREAM, '', 'empty value means auto-detect');
+    assert.ok(
+      nginx.volumes.some(
+        (volume) => volume.target === '/usr/local/bin/monitocam-nginx-upstream',
+      ),
+      'the detection script must be available at container start',
+    );
+    assert.match(JSON.stringify(nginx.entrypoint), /monitocam-nginx-upstream/);
+    assert.match(JSON.stringify(nginx.entrypoint), /\/docker-entrypoint\.sh/);
+    assert.match(
+      JSON.stringify(nginx.entrypoint),
+      /\$\{API_UPSTREAM\}/,
+      'the echo must be expanded by the container shell, not by Compose',
+    );
+  }
+  assert.equal(plain.command, null, 'official nginx entrypoint renders templates at start');
+
+  const script = path.join(repoRoot, 'scripts', 'nginx-upstream.sh');
+  assert.ok(readFileSync(script, 'utf8').startsWith('#!/bin/sh'));
+
+  const stubDir = mkdtempSync(path.join(tmpdir(), 'monitocam-nginx-dns-'));
+  try {
+    writeFileSync(
+      path.join(stubDir, 'getent'),
+      '#!/bin/sh\ncase "$2" in\n  api) exit "${FAKE_API_STATUS:-1}" ;;\n  nest-api) exit "${FAKE_NEST_STATUS:-1}" ;;\nesac\nexit 1\n',
+      { mode: 0o755 },
+    );
+    const run = (env = {}) =>
+      execFileSync('sh', [script], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${stubDir}:${process.env.PATH}`,
+          API_UPSTREAM: '',
+          NGINX_UPSTREAM_MAX_ATTEMPTS: '1',
+          ...env,
+        },
+      }).trim();
+
+    assert.equal(run({ FAKE_API_STATUS: '0' }), 'api:8585');
+    assert.equal(run({ FAKE_NEST_STATUS: '0' }), 'nest-api:8585/api');
+    assert.equal(run({ FAKE_API_STATUS: '0', FAKE_NEST_STATUS: '0' }), 'api:8585');
+    assert.equal(run(), 'api:8585', 'plain up keeps the Django-shaped fallback');
+    assert.equal(run({ API_UPSTREAM: 'custom:1234' }), 'custom:1234', 'explicit override wins');
+  } finally {
+    rmSync(stubDir, { recursive: true, force: true });
+  }
+});
+
+test('nginx API upstream template has one variable for every proxy route', () => {
 
   const template = readFileSync(path.join(repoRoot, 'nginx.conf'), 'utf8');
   assert.ok(!template.includes('api:8585'), 'no active or commented location may hardcode the upstream');
@@ -169,6 +216,40 @@ test('nginx API upstream comes from one variable with a Django-compatible defaul
   for (const directive of proxyPasses) {
     assert.match(directive, /\$\{API_UPSTREAM\}/);
   }
+});
+
+test('response diff covers the deterministic endpoints and gates approved exclusions', () => {
+  const scriptPath = path.join(repoRoot, 'scripts', 'response-diff.sh');
+  const script = readFileSync(scriptPath, 'utf8');
+  execFileSync('bash', ['-n', scriptPath]);
+
+  for (const pathPattern of [
+    'GET /cameras/',
+    'GET /cameras/statuses/',
+    'GET "/cameras/${DJANGO_CAMERA_ID}/errors/"',
+    'GET "/cameras/${DJANGO_CAMERA_ID}/snapshot/"',
+    'POST "/cameras/${DJANGO_CAMERA_ID}/start/"',
+    'POST "/cameras/${DJANGO_CAMERA_ID}/stop/"',
+    'GET "/recordings/${DJANGO_RECORDING_ID}/stream/"',
+    'GET "/recordings/${DJANGO_RECORDING_ID}/download/"',
+    'GET "/recordings/${DJANGO_RECORDING_ID}/get_gif/"',
+    'GET "/recordings/gifs/${DJANGO_RECORDING_ID}/file/"',
+    'POST /auth/logout/',
+    'compare_response unauthorized-401 unauthorized',
+  ]) {
+    assert.ok(script.includes(pathPattern), `missing comparison: ${pathPattern}`);
+  }
+
+  for (const gate of [
+    'excluded partial-error-bodies',
+    'excluded millisecond-dates',
+    'excluded new-signing-variable',
+    'excluded stream-range',
+    'excluded camera-media-deletion',
+  ]) {
+    assert.ok(script.includes(gate), `deviation is not gated: ${gate}`);
+  }
+  assert.equal((readFileSync(path.join(repoRoot, 'DEVIATIONS.md'), 'utf8').match(/^## \d+\./gm) || []).length, 7);
 });
 
 test('Nest worker roles run independently from dedicated entrypoints', () => {

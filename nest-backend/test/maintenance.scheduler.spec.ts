@@ -18,6 +18,7 @@ async function schedulerWith(): Promise<{
 }> {
   const queues: jest.Mocked<JobQueues> = {
     enqueue: jest.fn().mockResolvedValue(undefined),
+    enqueueAndWait: jest.fn().mockResolvedValue(true),
     registerRepeatable: jest.fn().mockResolvedValue(undefined),
     close: jest.fn().mockResolvedValue(undefined),
   };

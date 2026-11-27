@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
-import { basename, dirname, extname, join } from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { AppConfig, APP_CONFIG } from '../config/config.tokens';
+import { siblingGifPath } from '../recordings/recording-files';
 import { ProcessSpawner } from './process-spawner';
 import { PROCESS_SPAWNER } from './worker.tokens';
 
@@ -19,12 +19,6 @@ export interface GifService {
   ): Promise<string | null>;
 }
 
-/** Match Django's `Path.with_suffix('.gif')`. */
-export function gifPathFor(videoPath: string): string {
-  const extension = extname(videoPath);
-  return join(dirname(videoPath), `${basename(videoPath, extension)}.gif`);
-}
-
 @Injectable()
 export class NodeGifService implements GifService {
   private readonly logger = new Logger(NodeGifService.name);
@@ -36,7 +30,7 @@ export class NodeGifService implements GifService {
 
   async generate(
     videoPath: string,
-    outputPath: string = gifPathFor(videoPath),
+    outputPath: string = siblingGifPath(videoPath),
     videoDuration = 0,
     gifTargetDuration: number = this.config.gifTargetDuration,
     fps: number = this.config.gifFps,
