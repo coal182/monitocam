@@ -5,6 +5,7 @@ export const PROCESS_REGISTRY = Symbol('PROCESS_REGISTRY');
 export const DELAY_PROVIDER = Symbol('DELAY_PROVIDER');
 export const CLOCK = Symbol('CLOCK');
 export const GIF_SERVICE = Symbol('GIF_SERVICE');
+export const SNAPSHOT_DAEMON = Symbol('SNAPSHOT_DAEMON');
 export const WORKER_RUNTIME = Symbol('WORKER_RUNTIME');
 /** Ticket #15 replaces this placeholder with the real media/GIF handler. */
 export const MEDIA_JOB_HANDLER = Symbol('MEDIA_JOB_HANDLER');
@@ -17,6 +18,12 @@ export interface ProcessRegistry {
   unregister(key: string): void;
   get(key: string): ManagedProcess | undefined;
   terminateAll(): Promise<void>;
+}
+
+/** Snapshot lifecycle seam injected into the recording processor. */
+export interface SnapshotDaemonLike {
+  start(cameraId: number, rtspUrl: string): Promise<boolean>;
+  stop(cameraId: number): Promise<boolean>;
 }
 
 export interface DelayProvider {

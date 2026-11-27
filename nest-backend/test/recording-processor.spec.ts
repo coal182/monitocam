@@ -19,6 +19,7 @@ import {
   GIF_SERVICE,
   PROCESS_REGISTRY,
   PROCESS_SPAWNER,
+  SNAPSHOT_DAEMON,
 } from '../src/workers/worker.tokens';
 import { ManagedProcess } from '../src/workers/process-spawner';
 import { GifService } from '../src/workers/gif.service';
@@ -148,6 +149,16 @@ async function setup(options: {
       return '/tmp/FrontDoor.gif';
     }),
   } as unknown as jest.Mocked<GifService>;
+  const snapshot = {
+    start: jest.fn().mockImplementation(async () => {
+      events.push('snapshot-start');
+      return true;
+    }),
+    stop: jest.fn().mockImplementation(async () => {
+      events.push('snapshot-stop');
+      return true;
+    }),
+  };
   const clock = options.clock ?? jest.fn().mockReturnValueOnce(START).mockReturnValueOnce(END);
 
   const moduleRef = await Test.createTestingModule({
@@ -162,6 +173,7 @@ async function setup(options: {
       { provide: PROCESS_REGISTRY, useValue: registry },
       { provide: DELAY_PROVIDER, useValue: delay },
       { provide: GIF_SERVICE, useValue: gif },
+      { provide: SNAPSHOT_DAEMON, useValue: snapshot },
       { provide: CLOCK, useValue: { now: clock } },
     ],
   }).compile();
@@ -177,6 +189,7 @@ async function setup(options: {
     registry,
     delay,
     gif,
+    snapshot,
     clock,
     events,
   };
@@ -203,6 +216,7 @@ describe('RecordingProcessor', () => {
       process,
       delay,
       gif,
+      snapshot,
       events,
     } = await setup({ appConfig: { recordingsPath: tempDir } });
     const output = join(tempDir, 'camera_7', 'FrontDoor_2026-11-27_20-37.mp4');
@@ -244,6 +258,8 @@ describe('RecordingProcessor', () => {
     );
     expect(process.wait).toHaveBeenCalledWith(2_100_000);
     expect(statuses.setRecording).toHaveBeenNthCalledWith(1, 7, true);
+    expect(snapshot.start).toHaveBeenCalledWith(7, RTSP_URL);
+    expect(events.indexOf('status')).toBeLessThan(events.indexOf('snapshot-start'));
     expect(statuses.setRecording).toHaveBeenNthCalledWith(2, 7, false);
     const finalized = (recordingRepository.save as jest.Mock).mock.calls[0][0];
     expect(finalized).toMatchObject({
@@ -264,7 +280,7 @@ describe('RecordingProcessor', () => {
     ['missing', []],
     ['disabled', [camera({ enabled: false })]],
   ])('does nothing for a %s camera', async (_label, cameras) => {
-    const { processor, spawner, recordingRepository, statuses, queues } = await setup({
+    const { processor, spawner, recordingRepository, statuses, queues, snapshot } = await setup({
       cameras,
     });
 
@@ -272,6 +288,7 @@ describe('RecordingProcessor', () => {
       false,
     );
 
+    expect(snapshot.start).not.toHaveBeenCalled();
     expect(spawner.spawn).not.toHaveBeenCalled();
     expect(recordingRepository.create).not.toHaveBeenCalled();
     expect(statuses.setRecording).not.toHaveBeenCalled();
@@ -335,6 +352,7 @@ describe('RecordingProcessor', () => {
       registry,
       statuses,
       recordingRepository,
+      snapshot,
     } = await setup({ clock: jest.fn().mockReturnValueOnce(END) });
     const video = join(tempDir, 'camera_7', 'FrontDoor.mp4');
     mkdirSync(dirname(video), { recursive: true });
@@ -347,6 +365,7 @@ describe('RecordingProcessor', () => {
 
     expect(process.terminate).toHaveBeenCalledTimes(1);
     expect(registry.unregister).toHaveBeenCalledWith('recording:7');
+    expect(snapshot.stop).toHaveBeenCalledWith(7);
     expect(statuses.setRecording).toHaveBeenCalledWith(7, false);
     const saved = (recordingRepository.save as jest.Mock).mock.calls[0][0];
     expect(saved).toMatchObject({ end_time: END.toISOString(), duration: 3, size: 64 });
