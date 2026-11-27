@@ -33,6 +33,7 @@ function setConfigEnv(overrides: Partial<Record<ConfigEnvKey, string>> = {}): vo
   for (const key of CONFIG_ENV_KEYS) {
     delete process.env[key];
   }
+  delete process.env.NODE_ENV;
   process.env.NEST_JWT_SECRET_KEY = 'nest-test-signing-key';
   for (const [key, value] of Object.entries(overrides)) {
     process.env[key] = value;
