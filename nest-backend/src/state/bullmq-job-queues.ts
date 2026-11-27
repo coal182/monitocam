@@ -30,6 +30,20 @@ export class BullMQJobQueues implements JobQueues, OnModuleDestroy {
     await this.getQueue(queue).add(jobName, data);
   }
 
+  async registerRepeatable(
+    queue: JobQueueName,
+    jobName: string,
+    data: unknown,
+    intervalMs: number,
+    jobId: string,
+  ): Promise<void> {
+    await this.getQueue(queue).upsertJobScheduler(
+      jobId,
+      { every: intervalMs },
+      { name: jobName, data },
+    );
+  }
+
   async close(): Promise<void> {
     await Promise.all([...this.queues.values()].map((queue) => queue.close()));
     this.queues.clear();

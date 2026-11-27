@@ -72,6 +72,7 @@ async function appWithRecordings(recordings: Recording[]): Promise<{
     create: jest.fn(),
     save: jest.fn(),
     deleteByCamera: jest.fn(),
+    withTransaction: jest.fn(),
   };
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(RECORDING_REPOSITORY)

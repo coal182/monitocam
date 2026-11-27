@@ -13,6 +13,7 @@ import {
 import { createReadStream, statSync } from 'node:fs';
 import { Request, Response } from 'express';
 import { Recording } from '../database/domain/recording';
+import { CleanupResult, CleanupService } from './cleanup.service';
 import {
   RecordingsService,
   RecordingFileNotFoundError,
@@ -47,7 +48,10 @@ function notFound(error: unknown): never {
 
 @Controller('recordings')
 export class RecordingsController {
-  constructor(private readonly recordings: RecordingsService) {}
+  constructor(
+    private readonly recordings: RecordingsService,
+    private readonly cleanup: CleanupService,
+  ) {}
 
   @Get('/')
   async list(@Query('camera_id') cameraId?: string): Promise<Array<ReturnType<typeof serialize>>> {
@@ -121,6 +125,11 @@ export class RecordingsController {
       'Content-Length': String(statSync(file.path).size),
     });
     createReadStream(file.path).pipe(response);
+  }
+
+  @Delete('cleanup/:days/')
+  async cleanupOld(@Param('days') days: string): Promise<CleanupResult> {
+    return this.cleanup.cleanup(Number(days));
   }
 
   @Delete(':id/')

@@ -1,11 +1,17 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { ClientSession, Connection, Model } from 'mongoose';
 import { AppConfig, APP_CONFIG } from '../../config/config.tokens';
+import { MONGOOSE_CONNECTION } from '../database.tokens';
 import { NewRecording, Recording } from '../domain/recording';
-import { CounterRepository, COUNTER_REPOSITORY, RecordingRepository } from '../repository.tokens';
+import {
+  CounterRepository,
+  COUNTER_REPOSITORY,
+  RecordingRepository,
+  RecordingWriteTransaction,
+} from '../repository.tokens';
 import { mapRecordingDocument, resolveCameraNames } from './mappers';
 import { CameraDocument, RecordingDocument } from './models';
 import { CAMERA_MODEL, RECORDING_MODEL } from './mongo.tokens';
-import { Model } from 'mongoose';
 
 @Injectable()
 export class MongooseRecordingRepository implements RecordingRepository {
@@ -14,6 +20,7 @@ export class MongooseRecordingRepository implements RecordingRepository {
     @Inject(CAMERA_MODEL) private readonly cameras: Model<CameraDocument>,
     @Inject(COUNTER_REPOSITORY) private readonly counter: CounterRepository,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(MONGOOSE_CONNECTION) private readonly connection: Connection,
   ) {}
 
   async findAll(cameraId?: number): Promise<Recording[]> {
@@ -95,10 +102,44 @@ export class MongooseRecordingRepository implements RecordingRepository {
     return result.deletedCount;
   }
 
-  private async mapDocuments(documents: RecordingDocument[]): Promise<Recording[]> {
+  /**
+   * One session covers the whole unit of work, so a failure in the caller's
+   * callback (for example while removing media) aborts every document write.
+   */
+  async withTransaction<T>(work: (transaction: RecordingWriteTransaction) => Promise<T>): Promise<T> {
+    const session = await this.connection.startSession();
+    let result!: T;
+    try {
+      await session.withTransaction(async () => {
+        result = await work({
+          findOlderThan: (cutoff) => this.findOlderThanWithinSession(cutoff, session),
+          deleteMany: (ids) => this.deleteManyWithinSession(ids, session),
+        });
+      });
+    } finally {
+      await session.endSession();
+    }
+    return result;
+  }
+
+  private findOlderThanWithinSession(cutoff: Date, session: ClientSession): Promise<Recording[]> {
+    const query = this.recordings.find({ created_at: { $lt: cutoff } }).session(session);
+    return query.exec().then((documents) => this.mapDocuments(documents, session));
+  }
+
+  private async deleteManyWithinSession(ids: number[], session: ClientSession): Promise<number> {
+    const result = await this.recordings.deleteMany({ id: { $in: ids } }).session(session).exec();
+    return result.deletedCount;
+  }
+
+  private async mapDocuments(
+    documents: RecordingDocument[],
+    session?: ClientSession | null,
+  ): Promise<Recording[]> {
     const names = await resolveCameraNames(
       this.cameras,
       documents.map((document) => document.camera),
+      session,
     );
     return documents.map((document) =>
       mapRecordingDocument(document, names.get(document.camera), this.config.timeZone),
