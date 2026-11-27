@@ -1,4 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { rm } from 'fs/promises';
+import { basename, dirname, extname, join } from 'path';
 import { Camera, NewCamera } from '../database/domain/camera';
 import {
   CAMERA_REPOSITORY,
@@ -33,6 +35,15 @@ export interface CameraErrorRecord {
 
 function rawUtcIso(value: string): string {
   return value.endsWith('Z') ? `${value.slice(0, -1)}+00:00` : value;
+}
+
+function siblingGifPath(videoPath: string): string {
+  return join(dirname(videoPath), `${basename(videoPath, extname(videoPath))}.gif`);
+}
+
+async function removeMediaFiles(videoPath: string): Promise<void> {
+  await rm(videoPath, { force: true });
+  await rm(siblingGifPath(videoPath), { force: true });
 }
 
 export class CameraValidationError extends Error {
@@ -165,6 +176,20 @@ export class CameraService {
     }
     const isRecording = await this.statuses.isRecording(saved.id);
     return { ...saved, status: this.deriveStatus(saved, isRecording) };
+  }
+
+  async remove(id: number): Promise<boolean> {
+    const camera = await this.cameras.findById(id);
+    if (!camera) {
+      return false;
+    }
+    await this.queues.enqueue('recordings', 'stop-recording', { cameraId: camera.id });
+    const recordings = await this.recordings.findAll(camera.id);
+    for (const recording of recordings) {
+      await removeMediaFiles(recording.path);
+    }
+    const result = await this.cameras.deleteWithRecordings(camera.id);
+    return result.deleted;
   }
 
   async errorsFor(id: number): Promise<CameraErrorRecord[] | null> {

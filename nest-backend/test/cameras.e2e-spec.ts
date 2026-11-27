@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -66,6 +67,7 @@ function failedRecording(overrides: Partial<Recording> = {}): Recording {
 
 interface CameraAppOptions {
   failedRecordings?: Recording[];
+  recordings?: Recording[];
   recordingIds?: number[];
   recordingsPath?: string;
 }
@@ -78,8 +80,9 @@ async function appWithCameras(
   repository: Pick<CameraRepository, 'findAll' | 'create'> & {
     findById: jest.Mock;
     save: jest.Mock;
+    deleteWithRecordings: jest.Mock;
   };
-  recordings: { findFailedByCamera: jest.Mock };
+  recordings: { findFailedByCamera: jest.Mock; findAll: jest.Mock };
   statuses: { getAllStatuses: jest.Mock; isRecording: jest.Mock; setRecording: jest.Mock };
   queues: { enqueue: jest.Mock; close: jest.Mock };
 }> {
@@ -87,7 +90,13 @@ async function appWithCameras(
     findAll: jest.fn().mockResolvedValue(cameras),
     create: jest.fn().mockImplementation(async (input) => ({ ...CAMERA, ...input })),
     findById: jest.fn().mockImplementation(async (id: number) => cameras.find((c) => c.id === id) ?? null),
-    save: jest.fn().mockImplementation(async (value) => value),
+    save: jest.fn().mockImplementation(async (value: Camera) => {
+      const index = cameras.findIndex((candidate) => candidate.id === value.id);
+      if (index >= 0) {
+        cameras[index] = value;
+      }
+      return value;
+    }),
     delete: jest.fn(),
     deleteWithRecordings: jest.fn(),
   };
@@ -98,7 +107,14 @@ async function appWithCameras(
         .sort((a, b) => b.created_at.localeCompare(a.created_at))
         .slice(0, limit),
     ),
-    findAll: jest.fn(),
+    findAll: jest.fn().mockImplementation(async (cameraId?: number) =>
+      (options.recordings ?? [])
+        .filter((recording) => cameraId === undefined || recording.camera === cameraId)
+        .map((recording) => ({
+          ...recording,
+          camera_name: cameras.find((camera) => camera.id === recording.camera)?.name ?? recording.camera_name,
+        })),
+    ),
     findById: jest.fn(),
     create: jest.fn(),
     save: jest.fn(),
@@ -259,6 +275,69 @@ describe('GET /api/cameras/{id}/', () => {
       expect(response.text).toBe('{"detail":"No Camera matches the given query."}');
     } finally {
       await app.close();
+    }
+  });
+});
+
+describe('DELETE /api/cameras/{id}/', () => {
+  it('returns the exact Django not-found body without side effects for a missing camera', async () => {
+    const { app, repository, queues, recordings } = await appWithCameras([]);
+    try {
+      const agent = await login(app);
+      const response = await agent.delete('/api/cameras/999/').expect(404);
+
+      expect(response.text).toBe('{"detail":"No Camera matches the given query."}');
+      expect(queues.enqueue).not.toHaveBeenCalled();
+      expect(recordings.findAll).not.toHaveBeenCalled();
+      expect(repository.deleteWithRecordings).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('stops recording, removes MP4 and GIF files, then deletes metadata transactionally', async () => {
+    const recordingsPath = await mkdtemp(join(tmpdir(), 'monitocam-camera-delete-'));
+    const cameraDir = join(recordingsPath, 'camera_4');
+    const mp4Path = join(cameraDir, 'FrontDoor_2026-11-27_20-37.mp4');
+    const gifPath = join(cameraDir, 'FrontDoor_2026-11-27_20-37.gif');
+    await mkdir(cameraDir, { recursive: true });
+    await writeFile(mp4Path, 'mp4 bytes');
+    await writeFile(gifPath, 'gif bytes');
+    const recording = failedRecording({
+      status: 'completed',
+      error_message: '',
+      path: mp4Path,
+      has_gif: true,
+    });
+
+    const { app, repository, recordings, queues } = await appWithCameras([CAMERA], { recordingsPath });
+    const events: string[] = [];
+    queues.enqueue.mockImplementation(async () => {
+      events.push('enqueue');
+    });
+    recordings.findAll.mockImplementation(async (cameraId?: number) => {
+      events.push('findAll');
+      return cameraId === 4 ? [recording] : [];
+    });
+    repository.deleteWithRecordings.mockImplementation(async (cameraId: number) => {
+      events.push('deleteWithRecordings');
+      return { deleted: true, recordings: cameraId === 4 ? [recording] : [] };
+    });
+
+    try {
+      const agent = await login(app);
+      const response = await agent.delete('/api/cameras/4/').expect(204);
+
+      expect(response.text).toBe('');
+      expect(events).toEqual(['enqueue', 'findAll', 'deleteWithRecordings']);
+      expect(queues.enqueue).toHaveBeenCalledWith('recordings', 'stop-recording', { cameraId: 4 });
+      expect(recordings.findAll).toHaveBeenCalledWith(4);
+      expect(repository.deleteWithRecordings).toHaveBeenCalledWith(4);
+      expect(existsSync(mp4Path)).toBe(false);
+      expect(existsSync(gifPath)).toBe(false);
+    } finally {
+      await app.close();
+      await rm(recordingsPath, { recursive: true, force: true });
     }
   });
 });
@@ -511,6 +590,24 @@ describe('PUT and PATCH /api/cameras/{id}/', () => {
       expect(response.text).toBe('{"detail":"No Camera matches the given query."}');
       expect(repository.save).not.toHaveBeenCalled();
       expect(queues.enqueue).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('Recording metadata after a Camera rename', () => {
+  it('resolves the current camera_name at read time instead of storing a denormalized name', async () => {
+    const existing = failedRecording({ status: 'completed', error_message: '' });
+    const { app } = await appWithCameras([CAMERA], { recordings: [existing] });
+    try {
+      const agent = await login(app);
+      await agent.patch('/api/cameras/4/').send({ name: 'Renamed Door' }).expect(200);
+
+      const response = await agent.get('/api/recordings/?camera_id=4').expect(200);
+
+      expect(response.body).toHaveLength(1);
+      expect(response.body[0].camera_name).toBe('Renamed Door');
     } finally {
       await app.close();
     }

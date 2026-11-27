@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpException,
@@ -120,6 +121,15 @@ export class CamerasController {
   async stop(@Param('id') id: string) {
     const cameraIdValue = requireValue(await this.cameras.enqueueStop(cameraId(id)));
     return { status: 'stopped', camera_id: cameraIdValue };
+  }
+
+  @Delete(':id/')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async remove(@Param('id') id: string): Promise<void> {
+    const deleted = await this.cameras.remove(cameraId(id));
+    if (!deleted) {
+      throw new HttpException(CAMERA_NOT_FOUND, HttpStatus.NOT_FOUND);
+    }
   }
 
   @Get('statuses/')
