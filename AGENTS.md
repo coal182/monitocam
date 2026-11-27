@@ -2,7 +2,7 @@
 
 ## Quick Start
 
-Read `CONTEXT.md` for full project context, glossary, architecture, and file structure.
+Read `GLOSSARY.md` for full project context, glossary, architecture, and file structure.
 
 ## Tech Stack
 
@@ -38,7 +38,7 @@ cd frontend && npx ng test --watch=false --browsers=ChromeHeadless
 
 | File | Purpose |
 |------|---------|
-| `CONTEXT.md` | Full glossary, architecture, data flows, API docs |
+| `GLOSSARY.md` | Full glossary, architecture, data flows, API docs |
 | `backend/config/settings/base.py` | Core Django settings (RECORDINGS_PATH, FRAGMENT_DURATION, GIF_TARGET_DURATION, TIME_ZONE) |
 | `backend/cameras/services/recorder.py` | ffmpeg process management (RecorderService) |
 | `backend/cameras/services/recording_status.py` | Redis cache + pub/sub for recording status (shared between containers) |
@@ -108,3 +108,17 @@ docker compose exec redis redis-cli FLUSHDB
 cd backend && python -m pytest tests/ -v
 cd frontend && npx ng test --watch=false --browsers=ChromeHeadless
 ```
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in this repo's GitHub Issues (`coal182/monitocam`), managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical triage roles map to GitHub labels with the same names. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` at the repo root and ADRs in `docs/adr/`. See `docs/agents/domain.md`.
