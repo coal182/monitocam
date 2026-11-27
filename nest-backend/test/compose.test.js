@@ -126,6 +126,20 @@ test('nginx API upstream comes from one variable with a Django-compatible defaul
   }
 });
 
+test('Nest worker roles run independently from dedicated entrypoints', () => {
+  const config = composeConfig(['nest']);
+  const expected = {
+    'nest-recorder': ['node', 'dist/workers/recorder-main.js'],
+    'nest-media': ['node', 'dist/workers/media-main.js'],
+    'nest-scheduler': ['node', 'dist/workers/scheduler-main.js'],
+  };
+  for (const [service, command] of Object.entries(expected)) {
+    assert.deepEqual(config.services[service].command, command);
+    assert.ok(!JSON.stringify(command).includes('lands in ticket'));
+  }
+  assert.equal(new Set(Object.values(expected).map((command) => command[1])).size, 3);
+});
+
 test('Nest image and host unit use the shared-volume runtime conventions', () => {
   const dockerfile = readFileSync(path.join(repoRoot, 'Dockerfile.nest'), 'utf8');
   assert.match(dockerfile, /ffmpeg/);
