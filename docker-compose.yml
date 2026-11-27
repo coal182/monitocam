@@ -15,6 +15,10 @@ x-nest-service: &nest-service
     NEST_STATUS_CHANNEL: ${NEST_STATUS_CHANNEL:-monitocam:status:nest}
     NEST_QUEUE_PREFIX: ${NEST_QUEUE_PREFIX:-nest}
     NEST_JWT_SECRET_KEY: ${NEST_JWT_SECRET_KEY:-change-me-in-production}
+    AUTH_USERNAME: ${AUTH_USERNAME:-admin}
+    AUTH_PASSWORD: ${AUTH_PASSWORD:-admin}
+    # Set to true only when the client reaches the API over HTTPS.
+    NEST_COOKIE_SECURE: ${NEST_COOKIE_SECURE:-false}
     RECORDINGS_PATH: /var/lib/monitocam/recordings
     TIME_ZONE: ${TIME_ZONE:-Europe/Madrid}
     FRAGMENT_DURATION: "1800"

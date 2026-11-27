@@ -1,0 +1,24 @@
+/** Storage seams for Redis-backed status and BullMQ-backed jobs. */
+export interface RecordingStatusEvent {
+  cameraId: number;
+  isRecording: boolean;
+}
+
+export interface RecordingStatusStore {
+  setRecording(cameraId: number, isRecording: boolean): Promise<void>;
+  isRecording(cameraId: number): Promise<boolean>;
+  getAllStatuses(cameraIds: number[]): Promise<RecordingStatusEvent[]>;
+  subscribe(listener: (event: RecordingStatusEvent) => void): Promise<() => Promise<void>>;
+  clearAll(cameraIds: number[]): Promise<void>;
+  close(): Promise<void>;
+}
+
+export type JobQueueName = 'recordings' | 'media' | 'maintenance';
+
+export interface JobQueues {
+  enqueue(queue: JobQueueName, jobName: string, data: unknown): Promise<void>;
+  close(): Promise<void>;
+}
+
+export const RECORDING_STATUS_STORE = Symbol('RECORDING_STATUS_STORE');
+export const JOB_QUEUES = Symbol('JOB_QUEUES');
