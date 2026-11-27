@@ -205,8 +205,7 @@ services:
     <<: *nest-service
     command:
       - node
-      - -e
-      - "console.log('nest-recorder: BullMQ processor lands in ticket 11'); setInterval(() => {}, 1 << 30)"
+      - dist/workers/recorder-main.js
     depends_on:
       mongo-init:
         condition: service_completed_successfully
@@ -222,8 +221,7 @@ services:
     <<: *nest-service
     command:
       - node
-      - -e
-      - "console.log('nest-media: BullMQ processor lands in ticket 12'); setInterval(() => {}, 1 << 30)"
+      - dist/workers/media-main.js
     depends_on:
       mongo-init:
         condition: service_completed_successfully
@@ -234,8 +232,7 @@ services:
     <<: *nest-service
     command:
       - node
-      - -e
-      - "console.log('nest-scheduler: cleanup schedule lands in ticket 14'); setInterval(() => {}, 1 << 30)"
+      - dist/workers/scheduler-main.js
     depends_on:
       mongo-init:
         condition: service_completed_successfully
