@@ -162,7 +162,9 @@ services:
     restart: unless-stopped
 
   mongo:
-    image: mongo:8
+    # MongoDB >=5.0 (and 4.4 >=4.4.19) requires ARMv8.2-A; older ARM hosts need
+    # 4.4.18. Override with MONGO_IMAGE on hosts that support a newer version.
+    image: ${MONGO_IMAGE:-mongo:4.4.18}
     profiles:
       - nest
     command:
@@ -173,13 +175,13 @@ services:
     volumes:
       - mongo_data:/data/db
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q 1"]
+      test: ["CMD-SHELL", "client=$$(command -v mongosh || command -v mongo); \"$$client\" --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q 1"]
       interval: 5s
       timeout: 5s
       retries: 10
 
   mongo-init:
-    image: mongo:8
+    image: ${MONGO_IMAGE:-mongo:4.4.18}
     profiles:
       - nest
     depends_on:
@@ -190,8 +192,16 @@ services:
       - -c
     command:
       - |
-        until mongosh --host mongo:27017 --quiet --eval '
-          try { rs.status().ok } catch (e) { rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "mongo:27017" }] }).ok }
+        client=$$(command -v mongosh || command -v mongo)
+        until "$$client" --host mongo:27017 --quiet --eval '
+          function ensureReplicaSet() {
+            try {
+              if (rs.status().ok) return true;
+            } catch (e) {}
+            const result = rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "mongo:27017" }] });
+            return !!result.ok;
+          }
+          if (ensureReplicaSet()) print(1)
         ' | grep -q 1; do
           echo "Waiting for MongoDB replica set rs0..."
           sleep 2
@@ -263,7 +273,7 @@ services:
     profiles:
       - harness
     entrypoint:
-      - /usr/bin/ffmpeg
+      - /usr/local/bin/ffmpeg
     depends_on:
       - harness-rtsp
     restart: unless-stopped

@@ -73,6 +73,16 @@ test('MongoDB runs as a single-node replica set', () => {
   const initCommand = JSON.stringify(config.services['mongo-init'].command);
   assert.match(initCommand, /rs\.initiate/);
   assert.match(initCommand, /rs0/);
+  assert.match(initCommand, /command -v mongosh/, 'Mongo init must work with mongo:4.4 as well as mongo:8');
+  assert.match(initCommand, /print\(1\)/, 'Mongo init must report success on 4.4 after initiating rs0');
+  assert.match(initCommand, /rs\.status\(\)\.ok/, 'Mongo init must handle status objects with ok: 0');
+  assert.match(config.services.mongo.image, /^mongo:4\.4\.18$/, 'Default image must run on older ARM hosts');
+  assert.equal(config.services['mongo-init'].image, config.services.mongo.image);
+  assert.match(
+    config.services.mongo.healthcheck.test[1],
+    /command -v mongosh/,
+    'Mongo healthcheck must work with mongo:4.4 as well as mongo:8',
+  );
   assert.ok(config.volumes?.mongo_data, 'Mongo needs a dedicated volume');
 });
 
@@ -119,6 +129,7 @@ test('harness profile is declared and exposes a synthetic RTSP source', () => {
   }
   assert.match(config.services['harness-rtsp'].image, /^bluenviron\/mediamtx:/);
   assert.match(config.services['harness-publisher'].image, /^linuxserver\/ffmpeg:/);
+  assert.deepEqual(config.services['harness-publisher'].entrypoint, ['/usr/local/bin/ffmpeg']);
   const command = JSON.stringify(config.services['harness-publisher'].command);
   assert.match(command, /-re/);
   assert.match(command, /testsrc/);
@@ -269,7 +280,8 @@ test('Nest worker roles run independently from dedicated entrypoints', () => {
 test('Nest image and host unit use the shared-volume runtime conventions', () => {
   const dockerfile = readFileSync(path.join(repoRoot, 'Dockerfile.nest'), 'utf8');
   assert.match(dockerfile, /ffmpeg/);
-  assert.match(dockerfile, /-u\s+1000/);
+  assert.match(dockerfile, /USER node/, 'node:22-alpine already owns UID/GID 1000');
+  assert.doesNotMatch(dockerfile, /addgroup\s+-g\s+1000/, 'GID 1000 is already in use in the base image');
 
   const unit = readFileSync(path.join(repoRoot, 'monitocam.service'), 'utf8');
   assert.match(unit, /--profile\s+django/);

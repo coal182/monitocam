@@ -20,12 +20,12 @@ RUN npm ci --omit=dev
 
 COPY --from=build /app/dist ./dist
 
-# Match the real UID of the Django image for the shared recordings bind mount.
+# node:22-alpine already ships a `node` user with UID/GID 1000, matching the
+# Django image's UID for the shared recordings bind mount. Do not create a
+# second group with gid 1000: addgroup fails because it is already in use.
 RUN mkdir -p /var/lib/monitocam/recordings \
-    && addgroup -g 1000 appuser \
-    && adduser -D -u 1000 -G appuser appuser \
-    && chown -R appuser:appuser /app /var/lib/monitocam
-USER appuser
+    && chown -R node:node /app /var/lib/monitocam
+USER node
 
 EXPOSE 8585
 
