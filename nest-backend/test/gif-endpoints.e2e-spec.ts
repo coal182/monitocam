@@ -140,7 +140,7 @@ describe('GET /api/recordings/:id/get_gif/', () => {
     }
   });
 
-  it('reports the Django not-found detail for a missing recording', async () => {
+  it('reports the expected not-found detail for a missing recording', async () => {
     const root = tempRoot();
     const { app } = await appWithGifs([], root);
     try {

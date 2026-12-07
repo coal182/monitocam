@@ -3,8 +3,8 @@ import { NextFunction, Request, Response } from 'express';
 
 /**
  * Express 5 dropped inline regex parameters. Reject non-numeric day segments
- * before the route handler (and before authentication), as Django's digits-only
- * URL pattern does.
+ * before the route handler (and before authentication), with the digits-only
+ * URL pattern the API contract expects.
  */
 @Injectable()
 export class CleanupDaysMiddleware implements NestMiddleware {

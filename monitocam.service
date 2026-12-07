@@ -5,9 +5,9 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-User=cristian_martin
-WorkingDirectory=/home/cristian_martin/personal-development/monitocam/monitocam
-ExecStart=/usr/bin/docker compose --profile django up -d
+User=cristianmartin
+WorkingDirectory=/home/cristianmartin/monitocam
+ExecStart=/usr/bin/docker compose --profile nest up -d
 ExecStop=/usr/bin/docker compose stop
 RemainAfterExit=yes
 Restart=on-failure

@@ -99,7 +99,7 @@ describe('snapshot daemon', () => {
     rmSync(recordingsPath, { recursive: true, force: true });
   });
 
-  it('captures into the endpoint path with the exact Django ffmpeg arguments', async () => {
+  it('captures into the endpoint path with the exact ffmpeg arguments', async () => {
     const { daemon, spawner, registry } = await setup(recordingsPath);
 
     await expect(daemon.start(7, RTSP_URL)).resolves.toBe(true);

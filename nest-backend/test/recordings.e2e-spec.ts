@@ -206,7 +206,7 @@ describe('GET /api/recordings/:id/', () => {
     }
   });
 
-  it('returns the Django not-found message for a missing recording', async () => {
+  it('returns the expected not-found message for a missing recording', async () => {
     const { app } = await appWithRecordings([]);
     try {
       const agent = await login(app);

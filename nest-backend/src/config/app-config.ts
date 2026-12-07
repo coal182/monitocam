@@ -1,6 +1,6 @@
 /**
  * Validated environment for the Nest stack. All stack-specific defaults are
- * Nest-prefixed so accidental reuse of Django state cannot happen silently.
+ * Nest-prefixed so accidental reuse of generic state cannot happen silently.
  */
 export interface AppConfig {
   jwtSecret: string;

@@ -56,7 +56,7 @@ describe('validated configuration at application bootstrap', () => {
     ['NEST_REDIS_DB', '16'],
     ['NEST_STATUS_CHANNEL', ''],
     ['NEST_QUEUE_PREFIX', ''],
-    ['MONGODB_URI', 'postgres://localhost/monitocam'],
+    ['MONGODB_URI', 'http://localhost/monitocam'],
     ['RECORDINGS_PATH', 'relative/path'],
     ['TIME_ZONE', 'Mars/Olympus'],
     ['FRAGMENT_DURATION', '0'],

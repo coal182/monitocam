@@ -31,7 +31,7 @@ export interface RecordingJobData {
   cameraId: number;
 }
 
-/** Keep Django's `isalnum() or c in "_-"` rule, including unicode names. */
+/** Keep the legacy `isalnum() or c in "_-"` rule, including unicode names. */
 export function sanitizeCameraName(name: string): string {
   return Array.from(name)
     .filter((character) => /[\p{L}\p{N}_-]/u.test(character))

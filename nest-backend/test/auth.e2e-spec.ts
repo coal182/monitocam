@@ -303,7 +303,7 @@ describe('Session token contract', () => {
         'nest-test-signing-key',
         { algorithm: 'HS256' },
       );
-      const djangoToken = jwt.sign(
+      const foreignToken = jwt.sign(
         {
           token_type: 'access',
           iat: now,
@@ -312,7 +312,7 @@ describe('Session token contract', () => {
           user_id: 1,
           username: 'testuser',
         },
-        'django-insecure-change-me-in-production',
+        'legacy-insecure-change-me-in-production',
         { algorithm: 'HS256' },
       );
       const future = jwt.sign(
@@ -327,7 +327,7 @@ describe('Session token contract', () => {
         'nest-test-signing-key',
         { algorithm: 'HS256' },
       );
-      for (const candidate of [token.slice(0, -2) + 'xx', expired, future, djangoToken]) {
+      for (const candidate of [token.slice(0, -2) + 'xx', expired, future, foreignToken]) {
         const response = await request(app.getHttpServer())
           .get('/api/auth/me/')
           .set('Authorization', `Bearer ${candidate}`)

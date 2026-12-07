@@ -14,7 +14,7 @@ export interface WorkerRuntimeLike {
 
 /**
  * Recording workers boot with clean status keys. Only keys owned by this
- * stack are removed; the Django keys in Redis DB 0 are never touched.
+ * stack are removed; no other Redis database is touched.
  */
 @Injectable()
 export class WorkerStartup implements OnModuleInit {

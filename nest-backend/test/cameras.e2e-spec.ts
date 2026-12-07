@@ -305,7 +305,7 @@ describe('GET /api/cameras/{id}/', () => {
     }
   });
 
-  it('returns the exact Django not-found body for a missing camera', async () => {
+  it('returns the exact not-found body for a missing camera', async () => {
     const { app } = await appWithCameras([]);
     try {
       const agent = await login(app);
@@ -319,7 +319,7 @@ describe('GET /api/cameras/{id}/', () => {
 });
 
 describe('DELETE /api/cameras/{id}/', () => {
-  it('returns the exact Django not-found body without side effects for a missing camera', async () => {
+  it('returns the exact not-found body without side effects for a missing camera', async () => {
     const { app, repository, queues, recordings } = await appWithCameras([]);
     try {
       const agent = await login(app);
@@ -419,7 +419,7 @@ describe('camera status endpoints', () => {
     }
   });
 
-  it('rejects a status request for a missing camera with the Django 404 body', async () => {
+  it('rejects a status request for a missing camera with the 404 body', async () => {
     const { app } = await appWithCameras([]);
     try {
       const agent = await login(app);
@@ -489,7 +489,7 @@ describe('camera start and stop actions', () => {
     }
   });
 
-  it('rejects start and stop for a missing camera with the Django 404 body', async () => {
+  it('rejects start and stop for a missing camera with the 404 body', async () => {
     const { app, queues } = await appWithCameras([]);
     try {
       const agent = await login(app);
@@ -624,7 +624,7 @@ describe('PUT and PATCH /api/cameras/{id}/', () => {
     }
   });
 
-  it('rejects a non-boolean enabled value with the Django error body', async () => {
+  it('rejects a non-boolean enabled value with the error body', async () => {
     const { app } = await appWithCameras([CAMERA]);
     try {
       const agent = await login(app);
@@ -636,7 +636,7 @@ describe('PUT and PATCH /api/cameras/{id}/', () => {
     }
   });
 
-  it('returns the Django 404 body for an update to a missing camera', async () => {
+  it('returns the 404 body for an update to a missing camera', async () => {
     const { app, repository, queues } = await appWithCameras([]);
     try {
       const agent = await login(app);
@@ -720,7 +720,7 @@ describe('GET /api/cameras/{id}/errors/', () => {
     }
   });
 
-  it('returns the Django 404 body for a missing camera', async () => {
+  it('returns the 404 body for a missing camera', async () => {
     const { app } = await appWithCameras([]);
     try {
       const agent = await login(app);

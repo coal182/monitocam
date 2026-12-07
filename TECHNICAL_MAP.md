@@ -4,102 +4,73 @@
 
 | Layer | Technology |
 |-------|-----------|
-| Web Framework | **Django 5** + Django REST Framework (`django` profile, rollback stack) |
-| Parallel Framework | **NestJS 11** (`nest` profile, global `/api` prefix) |
-| ASGI Server | **Uvicorn** (2 workers) |
-| Task Queue | **Celery 5** (prefork, concurrency=2) / **BullMQ** (recorder concurrency 2, media + maintenance 1) |
-| Broker / Cache | **Redis 7** (appendonly); Nest DB 1 + `nest` prefix |
-| Database | **PostgreSQL 16** (Django) / **MongoDB 8** replica set `rs0` (Nest) |
-| Auth | **JWT** + HttpOnly cookies; Django `DJANGO_SECRET_KEY`, Nest `NEST_JWT_SECRET_KEY` |
-| Video Processing | **ffmpeg** (subprocess) |
-| Parity | [Approved deviations](DEVIATIONS.md) + `scripts/response-diff.sh --help` |
+| Web Framework | **NestJS 11** (Express platform, global `/api` prefix) |
+| Task Queue | **BullMQ** (Redis-backed): `recordings` concurrency 2, `media` and `maintenance` concurrency 1 |
+| Broker / Cache | **Redis 7** (appendonly), DB `NEST_REDIS_DB` (default 1), status keys prefixed with `nest:` |
+| Database | **MongoDB 4.4.18** by default (`MONGO_IMAGE` override), replica set `rs0` |
+| Auth | **JWT** + HttpOnly cookie; signed with `NEST_JWT_SECRET_KEY` (HS256, 24h fixed TTL) |
+| Video Processing | **ffmpeg** (spawned child processes) |
+| Validation / Config | Custom env validation in `src/config/app-config.ts` |
 
 ---
 
 ## Directory Structure
 
 ```
-backend/
-├── config/               # Global configuration
-│   ├── settings/         # base.py / dev.py / prod.py
-│   ├── celery.py         # Celery app, routes, beat schedule
-│   ├── urls.py           # Root URLconf
-│   ├── asgi.py / wsgi.py
-│   └── __init__.py       # Exports celery_app
-├── accounts/             # Authentication (NOT "auth")
-│   ├── backends.py       # EnvAuthBackend + SimpleUser
-│   ├── authentication.py # JWTCookieAuthentication
-│   ├── views.py          # Login / Logout / Me
-│   └── serializers.py
-├── cameras/              # Camera management
-│   ├── models.py         # Camera (name, rtsp_url, enabled)
-│   ├── views.py          # CRUD + status/statuses/start/stop/events
-│   ├── tasks.py          # Continuous recording chain
-│   ├── signals.py        # post_save → auto-start, pre_delete → auto-stop
-│   └── services/
-│       ├── recorder.py   # RecorderService (ffmpeg subprocess)
-│       └── recording_status.py  # Redis cache + pub/sub + SSE
-├── recordings/           # Recording management
-│   ├── models.py         # Recording (camera FK, path, duration...)
-│   ├── views.py          # CRUD + stream/download/gif/cleanup
-│   ├── tasks.py          # generate_gif_task, cleanup_old_recordings
-│   └── services/
-│       └── giffer.py     # GifService (ffmpeg palettegen)
-├── core/
-│   └── views.py          # health_check
-└── tests/                # 59 tests (pytest)
-    ├── conftest.py       # Fixtures + auto mocks
-    ├── test_auth.py      # 5 tests
-    ├── test_cameras.py   # 13 tests
-    ├── test_recordings.py # 17 tests
-    ├── test_tasks.py     # 8 tests
-    └── test_recording_status.py # 5 tests
+nest-backend/
+├── package.json
+├── tsconfig.json
+├── src/
+│   ├── main.ts                 # Nest API bootstrap (listen 0.0.0.0:PORT)
+│   ├── configure-app.ts        # cookie-parser + global /api prefix
+│   ├── app.module.ts           # Root module
+│   ├── config/                 # AppConfig, env validation, tokens/module
+│   ├── auth/                   # Login/logout/me, SessionService, SessionGuard
+│   ├── cameras/                # CRUD/actions, status/errors/snapshot, SSE controller
+│   ├── recordings/             # List/stream/download/delete, GIF delivery, cleanup
+│   ├── health/                 # Health controller/service (Mongo probe)
+│   ├── maintenance/            # Daily cleanup processor + repeatable scheduler
+│   ├── database/               # Mongoose models/schemas, repositories, timestamps
+│   ├── state/                  # Redis status store + BullMQ queue integration
+│   └── workers/                # recorder/media/scheduler entrypoints and runtime
+└── test/                       # Jest/supertest specs + compose contract test
 ```
 
 ---
 
 ## Container Architecture
 
-The diagram shows the `django` profile. Plain `docker compose up -d` starts only
-Redis + nginx; `nest` replaces `api`/Celery with `nest-api`, `nest-recorder`,
-`nest-media`, `nest-scheduler`, `mongo` and `mongo-init`.
+Plain `docker compose up -d` starts only Redis + nginx. `--profile nest` starts
+the Nest application stack.
 
 ```
 ┌─────────────┐     ┌─────────────────┐
-│   nginx     │────▶│    api (uvicorn)│
-│  :80        │     │  Django + DRF   │
+│   nginx     │────▶│   nest-api      │
+│  :80        │     │  NestJS :8585   │
 └─────────────┘     └────────┬────────┘
                              │
-                ┌────────────┼─────────────┐
-                │            │             │
-          ┌─────▼─────┐ ┌───▼─────┐ ┌─────▼──────────┐
-          │ postgres  │ │  redis  │ │ celery-worker  │
-          │ (DB)      │ │(cache   │ │ (2 CPUs, 1GB)  │
-          └───────────┘ │ +broker)│ └────────────────┘
-                        │ +pub/sub│
-                        └─────────┘
-                             ▲
-                        ┌────┴────┐
-                        │ celery- │
-                        │  beat   │
-                        └─────────┘
-                            (daily cleanup)
+                 ┌───────────┼──────────────┐
+                 │           │              │
+           ┌─────▼─────┐ ┌───▼─────┐  ┌─────▼──────────┐
+           │   mongo   │ │  redis  │  │ nest-recorder  │
+           │ (rs0 DB)  │ │ status +│  │ nest-media     │
+           └───────────┘ │ broker  │  │ nest-scheduler │
+                         │ +pub/sub│  └────────────────┘
+                         └─────────┘
 ```
 
-### Celery Queues
+### BullMQ Queues
 
-| Queue | Purpose |
-|-------|---------|
-| `recordings` | Recording tasks (start/stop) |
-| `media` | On-demand GIF generation |
-| `maintenance` | Periodic cleanup of old recordings |
+| Queue | Worker role | Concurrency | Purpose |
+|-------|-------------|-------------|---------|
+| `recordings` | `nest-recorder` | 2 | `start-recording` / `stop-recording` jobs and ffmpeg lifecycle |
+| `media` | `nest-media` | 1 | On-demand GIF generation (`generate-gif`) |
+| `maintenance` | `nest-scheduler` | 1 | Daily cleanup (`cleanup`, repeatable every 86,400,000 ms, 30 days) |
 
-Nest uses the same three queue names with prefix `NEST_QUEUE_PREFIX` (`nest`).
-Camera and Recording IDs are generated by MongoDB counters. Redis status keys
-are `nest:recording:{id}` in DB `NEST_REDIS_DB=1`, pub/sub uses
-`NEST_STATUS_CHANNEL=monitocam:status:nest`, and worker shutdown terminates
-ffmpeg/snapshot processes gracefully. These are isolated from Django's
-`recording:{id}` / `cameras:status` / unprefixed queues.
+Queue names use the configured prefix (`NEST_QUEUE_PREFIX`, default `nest`).
+Camera and Recording IDs are generated from MongoDB counters. Redis status keys
+are `nest:recording:{id}` in DB `NEST_REDIS_DB=1`, and the pub/sub channel is
+`NEST_STATUS_CHANNEL=monitocam:status:nest`.
 
 ---
 
@@ -109,94 +80,105 @@ ffmpeg/snapshot processes gracefully. These are isolated from Django's
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | AutoField | PK |
-| `name` | CharField(100) | Descriptive name |
-| `rtsp_url` | CharField(500) | Camera RTSP URL |
-| `enabled` | BooleanField | Whether active (default `True`) |
-| `created_at` | DateTimeField | Creation date (auto) |
+| `id` | number | Numeric ID from Mongo counter |
+| `name` | string | Descriptive name (trimmed, max 100) |
+| `rtsp_url` | string | Camera RTSP URL (must start with `rtsp://`, max 500) |
+| `enabled` | boolean | Whether active (default `true`) |
+| `created_at` | string | Creation timestamp (ISO UTC) |
 
 ### Recording
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `id` | AutoField | PK |
-| `camera` | ForeignKey → Camera | N:1 relationship |
-| `filename` | CharField(255) | MP4 filename |
-| `path` | CharField(500) | Full disk path |
-| `start_time` | DateTimeField | Recording start |
-| `end_time` | DateTimeField | Recording end |
-| `duration` | IntegerField | Duration in seconds |
-| `size` | IntegerField | Size in bytes |
-| `has_gif` | BooleanField | Whether GIF was generated |
-| `created_at` | DateTimeField | Creation date (auto) |
+| `id` | number | Numeric ID from Mongo counter |
+| `camera` | number | Camera ID (owner) |
+| `camera_name` | string \| null | Camera name snapshot for responses |
+| `filename` | string | MP4 filename |
+| `path` | string | Full disk path |
+| `status` | `"running" \| "completed" \| "failed"` | Recording lifecycle state |
+| `error_message` | string | Failure detail (last ffmpeg stderr tail when failed) |
+| `start_time` | string \| null | Recording start (ISO UTC) |
+| `end_time` | string \| null | Recording end (ISO UTC) |
+| `duration` | number \| null | Duration in seconds |
+| `size` | number \| null | Size in bytes |
+| `has_gif` | boolean | Whether GIF exists |
+| `created_at` | string | Creation timestamp (ISO UTC) |
+| `timestamp` | string \| null | Derived local-offset presentation timestamp |
 
 ---
 
 ## Data Flow: Recording Lifecycle
 
 ```
-POST /cameras/ (enabled=true)
+POST /api/cameras/ (enabled=true)
         │
         ▼
-  post_save signal
+  CameraService.create()
         │
         ▼
-  start_recording_task.delay(id) ────▶ Celery (queue: recordings)
+  enqueue start-recording { cameraId } ───▶ BullMQ (queue: recordings)
         │
         ▼
-  _get_and_validate_camera(id)
+  RecordingProcessor.start()
         │
-        ├── Camera.DoesNotExist → return
-        ├── !camera.enabled → return
-        │
-        ▼
-  RecorderService.start_recording()
-        │  └── spawns ffmpeg:
-        │        -rtsp_transport udp -i <rtsp_url>
-        │        -c:v copy -an -t <FRAGMENT_DURATION>
-        │        -movflags +frag_keyframe+empty_moov+default_base_moof
+        ├── camera missing/disabled → return
         │
         ▼
-  _create_recording() → Recording in DB
+  spawn ffmpeg:
+    -rtsp_transport udp -i <rtsp_url>
+    -c:v copy -an -f mp4
+    -movflags +frag_keyframe+empty_moov+default_base_moof
+    -t <FRAGMENT_DURATION>
         │
         ▼
-  _wait_for_ffmpeg() → blocks until ffmpeg finishes
-        │                timeout: FRAGMENT_DURATION + 300s
-        │
-        ├── returncode == 0 → _finalize_recording()
-        │                       ├── Updates end_time, duration, size
-        │                       └── _generate_gif() (sync, same worker)
-        │
-        └── returncode != 0 → recording.delete()
-                                └── 30s retry delay
+  create Recording(status=running) + set Redis status + start snapshot daemon
         │
         ▼
-  _chain_next_recording()
+  wait for ffmpeg (timeout: FRAGMENT_DURATION + 300s)
         │
-        ├── camera.enabled → start_recording_task.delay (infinite loop)
-        └── !enabled → stop
+        ├── exitCode == 0 and file exists
+        │       ├── finalize recording (end_time, duration, size, completed)
+        │       └── generate GIF synchronously in recorder worker
+        │
+        └── exitCode != 0
+                └── save recording as failed (error_message = last 2000 chars stderr)
+        │
+        ▼
+  chainNext()
+        │
+        ├── on failure: wait 30s
+        ├── camera still enabled and not terminating → enqueue next start-recording
+        └── otherwise stop
 ```
+
+Stop flow: `POST /api/cameras/{id}/stop/` enqueues `stop-recording`; the worker
+terminates the active ffmpeg process, stops the snapshot daemon, clears Redis
+status, and finalizes the latest open recording row.
 
 ---
 
 ## Data Flow: SSE (Real-Time)
 
 ```
-Frontend (EventSource + Session) ─GET /cameras/events/─▶ Nginx
-                                                      │
-                                              proxy_buffering off
-                                                      │
-                                                      ▼
-                                              Django StreamingHttpResponse
-                                                      │
-                                              subscribe_status(callback)
-                                                      │
-                                              Redis pub/sub "cameras:status" (Nest: "monitocam:status:nest")
-                                                      ▲
-                                                      │
-                                              set_recording(camera_id, bool)
-                                              (called by RecorderService)
+Frontend (EventSource + Session cookie) ─GET /api/cameras/events/─▶ Nginx
+                                                                │
+                                                        proxy_buffering off
+                                                                │
+                                                                ▼
+                                                      CameraEventsController
+                                                                │
+                                                        subscribeStatus(...)
+                                                                │
+                                                Redis pub/sub "monitocam:status:nest"
+                                                                ▲
+                                                                │
+                                                    setRecording(cameraId, bool)
+                                                (RedisRecordingStatusStore)
 ```
+
+On connect, the controller emits a snapshot array with `{id, is_recording}` for
+all cameras, then forwards status events as `data: {"camera_id": <id>, "is_recording": <bool>}`.
+A `: keepalive` comment is sent every 30 seconds.
 
 ---
 
@@ -204,38 +186,40 @@ Frontend (EventSource + Session) ─GET /cameras/events/─▶ Nginx
 
 | Endpoint | Method | Auth | Purpose |
 |----------|--------|------|---------|
-| `/health/` | GET | No | Health check (+ DB) |
-| `/auth/login/` | POST | No | Login → JWT + cookie |
+| `/health/` | GET | No | Health check (+ Mongo probe) |
+| `/auth/login/` | POST | No | Login → JWT + `access_token` cookie |
 | `/auth/logout/` | POST | No | Clear cookie |
 | `/auth/me/` | GET | Yes | `{username}` |
-| `/cameras/` | GET | Yes | List cameras |
+| `/cameras/` | GET | Yes | List cameras (with derived status) |
 | `/cameras/` | POST | Yes | Create camera |
 | `/cameras/{id}/` | GET | Yes | Camera detail |
-| `/cameras/{id}/` | DELETE | Yes | Delete camera |
-| `/cameras/{id}/start/` | POST | Yes | Start recording |
-| `/cameras/{id}/stop/` | POST | Yes | Stop recording |
+| `/cameras/{id}/` | PUT/PATCH | Yes | Replace/update camera |
+| `/cameras/{id}/` | DELETE | Yes | Delete camera, recordings and files |
+| `/cameras/{id}/start/` | POST | Yes | Enqueue recording start |
+| `/cameras/{id}/stop/` | POST | Yes | Enqueue recording stop |
 | `/cameras/{id}/status/` | GET | Yes | Individual status |
+| `/cameras/{id}/errors/` | GET | Yes | Recent failed recordings |
+| `/cameras/{id}/snapshot/` | GET | Yes | Latest snapshot JPEG |
 | `/cameras/statuses/` | GET | Yes | All statuses |
-| `/cameras/events/` | GET | Yes | SSE streaming |
+| `/cameras/events/` | GET | Yes | SSE stream |
 | `/recordings/` | GET | Yes | List (`?camera_id=` filter) |
-| `/recordings/{id}/` | DELETE | Yes | Delete + disk files |
-| `/recordings/{id}/stream/` | GET | Yes | Stream MP4 |
+| `/recordings/{id}/` | GET | Yes | Recording detail |
+| `/recordings/{id}/` | DELETE | Yes | Delete recording + disk files |
+| `/recordings/{id}/stream/` | GET | Yes | Stream MP4 (range support) |
 | `/recordings/{id}/download/` | GET | Yes | Download MP4 |
 | `/recordings/{id}/get_gif/` | GET | Yes | Get/generate GIF |
-| `/recordings/gifs/list/` | GET | Yes | List recordings with GIF |
-| `/recordings/gifs/{id}/file/` | GET | Yes | Serve GIF file |
-| `/recordings/cleanup/{days}/` | DELETE | Yes | Bulk cleanup |
+| `/recordings/gifs/list/` | GET | Yes | Paginated recordings with GIF |
+| `/recordings/gifs/{id}/file/` | GET | Yes | Serve GIF file (or enqueue generation) |
+| `/recordings/cleanup/{days}/` | DELETE | Yes | Bulk cleanup (0 = all) |
 
 ---
 
 ## Security
 
 - **Auth:** No database users. Fixed credentials via `AUTH_USERNAME` / `AUTH_PASSWORD` env vars.
-- **JWT:** Django signs with `DJANGO_SECRET_KEY` (into `SECRET_KEY`); Nest signs with `NEST_JWT_SECRET_KEY`. 24h expiry, carried in HttpOnly cookie (`SameSite=Lax`, `Secure` controlled by `NEST_COOKIE_SECURE` in Nest).
-- **SimpleUser:** Lightweight Python object (`id=1`, `username` from env var) replacing Django's User model.
-- **Auth backend:** `EnvAuthBackend` — authenticates against environment variables, no DB query.
-- **Permissions:** `IsAuthenticated` default in DRF. Login, logout and health are public; SSE requires a Session.
-- **Nginx:** Reverse proxy hiding backend ports, only exposes port 80. It selects Django or Nest via Docker DNS at startup and re-resolves the backend IP on each request; `API_UPSTREAM` is an optional override.
+- **JWT:** Nest signs with `NEST_JWT_SECRET_KEY` (HS256). 24h fixed expiry, carried in HttpOnly cookie (`SameSite=Lax`, `Secure` controlled by `NEST_COOKIE_SECURE`).
+- **Session guard:** `SessionGuard` protects routes by default; `@Public()` marks public routes (`/auth/login/`, `/auth/logout/`, `/health/`). Cookie takes precedence over Bearer token.
+- **Nginx:** Reverse proxy is the public entrypoint; it selects the Nest API via Docker DNS at startup and re-resolves the backend IP per request (`API_UPSTREAM` optional override).
 
 ---
 
@@ -243,61 +227,73 @@ Frontend (EventSource + Session) ─GET /cameras/events/─▶ Nginx
 
 | Variable / Constant | Default | Where defined |
 |---------------------|---------|---------------|
-| `FRAGMENT_DURATION` | 1800s (30 min) | `config/settings/base.py` |
-| `GIF_TARGET_DURATION` | 30s | `config/settings/base.py` |
-| `GIF_FPS` | 24 | `config/settings/base.py` / Nest config |
-| `RECORDINGS_PATH` | `/var/lib/monitocam/recordings` | env var / `base.py` |
-| `TIME_ZONE` | `Europe/Madrid` | env var / `base.py` |
-| `DJANGO_SECRET_KEY` | `django-insecure-change-me-in-production` | `config/settings/base.py` (`SECRET_KEY`) |
-| `NEST_JWT_SECRET_KEY` | `change-me-in-production` | Nest config (invalidates Django Sessions) |
-| `NEST_REDIS_DB` | `1` | Nest config / `docker-compose.yml` |
-| `NEST_STATUS_CHANNEL` | `monitocam:status:nest` | Nest config / `docker-compose.yml` |
-| `NEST_QUEUE_PREFIX` | `nest` | Nest config / `docker-compose.yml` |
-| `REDIS_URL` | `redis://redis:6379/0` | env var / `dev.py` / `prod.py` |
-| `DATABASE_URL` | — | env var / `dev.py` / `prod.py` |
-| `JWT expiry` | 24h | `base.py` (`SIMPLE_JWT`) |
-| `AUTH_USERNAME` | — | env var (required) |
-| `AUTH_PASSWORD` | — | env var (required) |
+| `FRAGMENT_DURATION` | `1800` s (30 min) | env / `src/config/app-config.ts` |
+| `GIF_TARGET_DURATION` | `30` s | env / `src/config/app-config.ts` |
+| `GIF_FPS` | `24` | env / `src/config/app-config.ts` |
+| `RECORDINGS_PATH` | `/var/lib/monitocam/recordings` | env / `src/config/app-config.ts` |
+| `TIME_ZONE` | `Europe/Madrid` | env / `src/config/app-config.ts` |
+| `NEST_JWT_SECRET_KEY` | `nest-local-only-change-me` outside production; required in production | env / `src/config/app-config.ts` |
+| `NEST_REDIS_DB` | `1` | env / `src/config/app-config.ts` |
+| `NEST_STATUS_CHANNEL` | `monitocam:status:nest` | env / `src/config/app-config.ts` |
+| `NEST_QUEUE_PREFIX` | `nest` | env / `src/config/app-config.ts` |
+| `MONGODB_URI` | `mongodb://mongo:27017/monitocam?replicaSet=rs0` | env / `src/config/app-config.ts` |
+| `REDIS_URL` | `redis://localhost:6379/<NEST_REDIS_DB>` (or env value) | env / `src/config/app-config.ts` |
+| `AUTH_USERNAME` / `AUTH_PASSWORD` | unset | env / `src/config/app-config.ts` |
+| `NEST_COOKIE_SECURE` | `false` | env / `src/config/app-config.ts` |
+| `JWT expiry` | 24h | `src/config/app-config.ts` (`sessionTtlSeconds`) |
 
 ---
 
 ## Design Decisions
 
-1. **Redis as cross-container bridge** — API and Celery worker run in separate containers. Recording status is shared via Redis cache (`recording:{camera_id}`) + pub/sub for SSE.
+1. **Redis as cross-container bridge** — API and workers run in separate containers. Recording status is shared via Redis keys (`nest:recording:{camera_id}`) + pub/sub for SSE.
 
-2. **Continuous recording by chaining** — `_chain_next_recording()` automatically starts the next fragment. No gaps between fragments. On failure, retries after 30s.
+2. **Continuous recording by chaining** — After a fragment ends, the recorder enqueues the next `start-recording` job. On failure it waits 30s before retrying.
 
-3. **Synchronous GIF** — Generated in the same recording worker (not as a separate Celery task) to avoid deadlock with `concurrency=2`.
+3. **Synchronous GIF in recorder** — GIF is generated in the same recording worker after a successful fragment to avoid depending on media queue availability for the recording chain. On-demand GIFs still use the `media` queue.
 
-4. **SSE over WebSockets** — Unidirectional, simpler than WebSockets. No `django-channels` needed. Redis pub/sub for broadcast.
+4. **SSE over WebSockets** — Unidirectional, simpler than WebSockets. Redis pub/sub is used for broadcast.
 
-5. **Progressive MP4 fragments** — `-movflags +frag_keyframe+empty_moov+default_base_moof` allows streaming of MP4 before the file is fully written.
+5. **Progressive MP4 fragments** — `-movflags +frag_keyframe+empty_moov+default_base_moof` allows streaming MP4 before the file is fully written.
 
-6. **Dynamic GIF speed** — `speed = video_duration / gif_target_duration`. Timelapse of the entire fragment duration. Timeout scales: `video_duration / speed + 120`.
+6. **Dynamic GIF speed** — `speed = max(1, floor(video_duration / gif_target_duration))`. The GIF covers the whole fragment as a timelapse. Timeout scales with video duration.
 
-7. **Nginx selects the API upstream** — `scripts/nginx-upstream.sh` detects `api`/`nest-api` via Docker DNS at start and exports `API_UPSTREAM` (explicit override wins). nginx re-resolves that host per request, so restarted backend containers do not leave it pointing at an old IP. `/api/cameras/` reaches Django as `/cameras/` (`api:8585`) and Nest as `/api/cameras/` (`nest-api:8585/api`).
+7. **Nginx selects the API upstream** — `scripts/nginx-upstream.sh` detects `nest-api` via Docker DNS at start and exports `API_UPSTREAM` (explicit override wins). Nginx re-resolves that host per request, so restarted API containers do not leave it pointing at an old IP. `/api/` is proxied to `nest-api:8585/api`.
 
-8. **Tests without infrastructure** — Auto mocks for Celery `.delay()` and Redis cache in `conftest.py`. No Redis or Celery needed to run tests locally.
+8. **Tests without running Docker stack** — Jest/supertest suites cover config, auth, cameras, recordings, GIFs, cleanup, SSE, workers and persistence seams. Compose/nginx contract is checked with `node --test test/compose.test.js`.
 
-9. **Stale status cleanup** — Django `worker_ready` clears `recording:{id}` keys; Nest worker startup clears `nest:recording:{id}` keys to prevent false states after restarts.
+9. **Stale status cleanup** — Recorder worker startup clears Nest-owned `nest:recording:{id}` keys to prevent false "recording" state after restarts.
 
-10. **UID 1000** — `Dockerfile.backend` runs as `appuser` with UID 1000. The shared recordings volume must be writable by that UID.
+10. **Bounded stop on delete** — Camera deletion waits up to 5s for the stop job via BullMQ `QueueEvents`; if the worker misses the deadline it logs a warning and still removes files/metadata.
 
 ---
 
-## Testing (59 Django tests)
-
-| File | Tests | What it covers |
-|------|-------|----------------|
-| `test_auth.py` | 5 | Login, invalid credentials, auth, logout |
-| `test_cameras.py` | 13 | CRUD, invalid URL, 404, unauth, start/stop/status/SSE |
-| `test_recordings.py` | 17 | List, download, stream, delete, cleanup, GIF endpoints |
-| `test_tasks.py` | 8 | Internal recording pipeline helpers |
-| `test_recording_status.py` | 5 | Redis cache: set/clear/is_recording, publish, get_all |
+## Testing
 
 ```bash
-cd backend && python -m pytest tests/ -v
+cd nest-backend && npm test
+cd nest-backend && npm run test:compose
 ```
+
+Representative suites in `nest-backend/test/`:
+
+| File | What it covers |
+|------|----------------|
+| `config.e2e-spec.ts` | Env/config validation |
+| `auth.e2e-spec.ts` | Login/logout/me and session behavior |
+| `cameras.e2e-spec.ts` | Camera CRUD/actions/status/errors |
+| `recordings.e2e-spec.ts` | Recording list/detail/stream/download/delete |
+| `gif-endpoints.e2e-spec.ts` / `gif-service.spec.ts` | GIF delivery and generation |
+| `cleanup.e2e-spec.ts` / `cleanup.service.spec.ts` | Cleanup endpoint/service |
+| `sse.e2e-spec.ts` | SSE status stream |
+| `recording-processor.spec.ts` / `media-processor.spec.ts` | Worker job processing |
+| `recording-status-store.spec.ts` | Redis status/pub-sub behavior |
+| `workers.spec.ts` | Worker runtime/bootstrap wiring |
+| `persistence-initializer.spec.ts` / `mongo-repositories.e2e-spec.ts` | Persistence contracts |
+| `compose.test.js` | Compose/nginx profile contract (`node --test`) |
+
+The Nest suite runs 170 tests (10 MongoDB replica-set tests are opt-in via
+`npm run test:repositories`).
 
 ---
 
@@ -305,25 +301,19 @@ cd backend && python -m pytest tests/ -v
 
 | File | Role |
 |------|------|
-| `backend/config/settings/base.py` | Central config (DRF, JWT, Redis, constants) |
-| `backend/config/celery.py` | Celery app, task routes, beat schedule, worker_ready |
-| `backend/cameras/tasks.py` | Complete recording pipeline (6 helpers + 2 tasks) |
-| `backend/cameras/services/recorder.py` | `RecorderService`: ffmpeg process management |
-| `backend/cameras/services/recording_status.py` | Redis cache + pub/sub for shared state |
-| `backend/recordings/services/giffer.py` | `GifService`: GIF generation with ffmpeg |
-| `backend/tests/conftest.py` | Global fixtures + auto mocks (Redis, Celery) |
-| `docker-compose.yml` | Profiled Django/Nest/harness/prod services |
-| `nginx.conf` | Reverse proxy, `API_UPSTREAM` selection, SSE no buffering |
-| `DEVIATIONS.md` | Seven approved Django → Nest differences |
-| `scripts/response-diff.sh` | Curl-based HTTP parity check |
-
-## Django rollback
-
-```bash
-docker compose --profile nest down
-docker compose --profile django up -d
-cd backend && python -m pytest tests/ -q
-```
-
-The Angular frontend is unchanged by the migration; no rebuild is needed to
-roll back.
+| `nest-backend/src/config/app-config.ts` | Env validation and runtime config |
+| `nest-backend/src/configure-app.ts` | Cookie parser + global `/api` prefix |
+| `nest-backend/src/auth/session.service.ts` | JWT signing/verification (24h fixed TTL) |
+| `nest-backend/src/auth/session.guard.ts` | Default auth guard (`@Public()` opt-out) |
+| `nest-backend/src/cameras/camera.service.ts` | Camera CRUD/actions and status/error aggregation |
+| `nest-backend/src/cameras/camera-events.controller.ts` | SSE stream backed by Redis pub/sub |
+| `nest-backend/src/recordings/recordings.service.ts` | Recording access, stream/download/delete |
+| `nest-backend/src/recordings/gif-delivery.service.ts` | On-demand GIF delivery/enqueue + GIF list |
+| `nest-backend/src/workers/recording.processor.ts` | ffmpeg fragment chain and stop/finalize logic |
+| `nest-backend/src/workers/gif.service.ts` | ffmpeg GIF generation |
+| `nest-backend/src/workers/worker-runtime.ts` | Startup status reset and graceful worker shutdown |
+| `nest-backend/src/state/redis-recording-status.store.ts` | Redis status keys and pub/sub channel |
+| `nest-backend/src/state/bullmq-job-queues.ts` | BullMQ queue producer / repeatable jobs |
+| `docker-compose.yml` | Nest/Redis/Mongo/nginx/prod services and profiles |
+| `nginx.conf` | Reverse proxy, SPA fallback, SSE buffering settings |
+| `scripts/nginx-upstream.sh` | Nest API upstream detection |

@@ -1,34 +1,4 @@
 services:
-  api:
-    command: uvicorn config.asgi:application --host 0.0.0.0 --port 8585 --reload
-    ports:
-      - "8585:8585"
-    environment:
-      - DJANGO_SETTINGS_MODULE=config.settings.dev
-      - RECORDINGS_PATH=/var/lib/monitocam/recordings
-      - TIME_ZONE=${TIME_ZONE:-Europe/Madrid}
-    volumes:
-      - ./backend:/app
-      - /mnt/usb/monitocam:/var/lib/monitocam/recordings
-
-  celery-worker:
-    command: celery -A config.celery worker --loglevel=debug --concurrency=2 --pool=threads -Q recordings,media,maintenance
-    environment:
-      - DJANGO_SETTINGS_MODULE=config.settings.dev
-      - RECORDINGS_PATH=/var/lib/monitocam/recordings
-      - TIME_ZONE=${TIME_ZONE:-Europe/Madrid}
-    volumes:
-      - ./backend:/app
-      - /mnt/usb/monitocam:/var/lib/monitocam/recordings
-
-  celery-beat:
-    command: celery -A config.celery beat --loglevel=debug --scheduler django_celery_beat.schedulers:DatabaseScheduler
-    environment:
-      - DJANGO_SETTINGS_MODULE=config.settings.dev
-      - TIME_ZONE=${TIME_ZONE:-Europe/Madrid}
-    volumes:
-      - ./backend:/app
-
   nginx:
     volumes:
       - ./frontend/dist/monitocam/browser:/usr/share/nginx/html

@@ -28,22 +28,6 @@ x-nest-service: &nest-service
   restart: unless-stopped
 
 services:
-  postgres:
-    profiles:
-      - django
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: monitocam
-      POSTGRES_USER: monitocam
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U monitocam"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
   redis:
     image: redis:7-alpine
     command: redis-server --appendonly yes
@@ -54,86 +38,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
-
-  api:
-    profiles:
-      - django
-    build:
-      context: .
-      dockerfile: Dockerfile.backend
-    image: monitocam-backend:latest
-    volumes:
-      - /mnt/usb/monitocam:/var/lib/monitocam/recordings
-    environment:
-      - PYTHONUNBUFFERED=1
-      - DJANGO_SETTINGS_MODULE=config.settings.prod
-      - DATABASE_URL=postgresql://monitocam:${DB_PASSWORD:-postgres}@postgres:5432/monitocam
-      - REDIS_URL=redis://redis:6379/0
-      - AUTH_USERNAME=${AUTH_USERNAME:-admin}
-      - AUTH_PASSWORD=${AUTH_PASSWORD:-admin}
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-change-me-in-production}
-      - TIME_ZONE=${TIME_ZONE:-Europe/Madrid}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    restart: unless-stopped
-
-  celery-worker:
-    profiles:
-      - django
-    build:
-      context: .
-      dockerfile: Dockerfile.backend
-    image: monitocam-backend:latest
-    command: celery -A config.celery worker --loglevel=info --concurrency=2 --pool=prefork -Q recordings,media,maintenance
-    volumes:
-      - /mnt/usb/monitocam:/var/lib/monitocam/recordings
-    environment:
-      - PYTHONUNBUFFERED=1
-      - DJANGO_SETTINGS_MODULE=config.settings.prod
-      - DATABASE_URL=postgresql://monitocam:${DB_PASSWORD:-postgres}@postgres:5432/monitocam
-      - REDIS_URL=redis://redis:6379/0
-      - AUTH_USERNAME=${AUTH_USERNAME:-admin}
-      - AUTH_PASSWORD=${AUTH_PASSWORD:-admin}
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-change-me-in-production}
-      - TIME_ZONE=${TIME_ZONE:-Europe/Madrid}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    deploy:
-      resources:
-        limits:
-          cpus: "1"
-          memory: 1G
-    restart: unless-stopped
-
-  celery-beat:
-    profiles:
-      - django
-    build:
-      context: .
-      dockerfile: Dockerfile.backend
-    image: monitocam-backend:latest
-    command: celery -A config.celery beat --loglevel=info --scheduler django_celery_beat.schedulers:DatabaseScheduler
-    environment:
-      - PYTHONUNBUFFERED=1
-      - DJANGO_SETTINGS_MODULE=config.settings.prod
-      - DATABASE_URL=postgresql://monitocam:${DB_PASSWORD:-postgres}@postgres:5432/monitocam
-      - REDIS_URL=redis://redis:6379/0
-      - AUTH_USERNAME=${AUTH_USERNAME:-admin}
-      - AUTH_PASSWORD=${AUTH_PASSWORD:-admin}
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-change-me-in-production}
-      - TIME_ZONE=${TIME_ZONE:-Europe/Madrid}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    restart: unless-stopped
 
   nginx:
     build:
@@ -157,7 +61,7 @@ services:
         export API_UPSTREAM
         echo "nginx API upstream: $${API_UPSTREAM}"
         exec /docker-entrypoint.sh nginx -g 'daemon off;'
-    # No depends_on: either backend may be disabled by its Compose profile.
+    # No depends_on: the Nest profile may be started after nginx.
     # The official nginx entrypoint renders /etc/nginx/templates/*.template at start.
     restart: unless-stopped
 
@@ -262,53 +166,6 @@ services:
       redis:
         condition: service_healthy
 
-  # Synthetic RTSP camera for manual pipeline verification. Default MediaMTX
-  # settings accept anonymous publish/play on the internal Compose network.
-  harness-rtsp:
-    image: bluenviron/mediamtx:latest
-    profiles:
-      - harness
-
-  # Continuously publishes a moving test pattern as path /test. restart makes
-  # the publisher reconnect if the RTSP server restarts.
-  harness-publisher:
-    image: linuxserver/ffmpeg:latest
-    profiles:
-      - harness
-    entrypoint:
-      - /usr/local/bin/ffmpeg
-    depends_on:
-      - harness-rtsp
-    restart: unless-stopped
-    command:
-      - -nostdin
-      - -re
-      - -f
-      - lavfi
-      - -i
-      - testsrc2=size=640x360:rate=15
-      - -f
-      - lavfi
-      - -i
-      - sine=frequency=1000:sample_rate=44100
-      - -c:v
-      - libx264
-      - -preset
-      - ultrafast
-      - -tune
-      - zerolatency
-      - -pix_fmt
-      - yuv420p
-      - -c:a
-      - aac
-      - -b:a
-      - 64k
-      - -rtsp_transport
-      - tcp
-      - -f
-      - rtsp
-      - ${HARNESS_RTSP_URL:-rtsp://harness-rtsp:8554/test}
-
   certbot:
     image: certbot/certbot
     volumes:
@@ -318,6 +175,5 @@ services:
       - prod
 
 volumes:
-  postgres_data:
   redis_data:
   mongo_data:

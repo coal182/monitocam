@@ -173,7 +173,7 @@ export class CameraService {
     }
 
     const saved = await this.cameras.save(updated);
-    // Django's post_save signal re-evaluates recording state on every save.
+    // Saving a camera re-evaluates its recording state.
     await this.queues.enqueue(
       'recordings',
       saved.enabled ? START_RECORDING_JOB : STOP_RECORDING_JOB,
