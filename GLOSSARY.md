@@ -97,16 +97,16 @@ the full application stack.
 
 | Setting | Value | Location |
 |---------|-------|----------|
-| `FRAGMENT_DURATION` | `1800` (30 min) | `nest-backend/src/config/app-config.ts` / env |
-| `GIF_TARGET_DURATION` | `30` (seconds) | `nest-backend/src/config/app-config.ts` / env |
-| `GIF_FPS` | `24` | `nest-backend/src/config/app-config.ts` / env |
-| `RECORDINGS_PATH` | `/var/lib/monitocam/recordings` | `nest-backend/src/config/app-config.ts` / env |
-| `TIME_ZONE` | `Europe/Madrid` (configurable via env var) | `nest-backend/src/config/app-config.ts` / env |
-| `JWT expiry` | 24 hours | `nest-backend/src/config/app-config.ts` (`sessionTtlSeconds`) |
-| `NEST_JWT_SECRET_KEY` | Nest JWT signing key | `nest-backend/src/config/app-config.ts` / env |
-| `NEST_REDIS_DB` | `1` | `nest-backend/src/config/app-config.ts` / env |
-| `NEST_STATUS_CHANNEL` | `monitocam:status:nest` | `nest-backend/src/config/app-config.ts` / env |
-| `NEST_QUEUE_PREFIX` | `nest` | `nest-backend/src/config/app-config.ts` / env |
+| `FRAGMENT_DURATION` | `1800` (30 min) | `backend/src/config/app-config.ts` / env |
+| `GIF_TARGET_DURATION` | `30` (seconds) | `backend/src/config/app-config.ts` / env |
+| `GIF_FPS` | `24` | `backend/src/config/app-config.ts` / env |
+| `RECORDINGS_PATH` | `/var/lib/monitocam/recordings` | `backend/src/config/app-config.ts` / env |
+| `TIME_ZONE` | `Europe/Madrid` (configurable via env var) | `backend/src/config/app-config.ts` / env |
+| `JWT expiry` | 24 hours | `backend/src/config/app-config.ts` (`sessionTtlSeconds`) |
+| `NEST_JWT_SECRET_KEY` | Nest JWT signing key | `backend/src/config/app-config.ts` / env |
+| `NEST_REDIS_DB` | `1` | `backend/src/config/app-config.ts` / env |
+| `NEST_STATUS_CHANNEL` | `monitocam:status:nest` | `backend/src/config/app-config.ts` / env |
+| `NEST_QUEUE_PREFIX` | `nest` | `backend/src/config/app-config.ts` / env |
 | `AUTH_USERNAME` | env var | `docker-compose.yml` / env |
 | `AUTH_PASSWORD` | env var | `docker-compose.yml` / env |
 
@@ -184,13 +184,13 @@ the full application stack.
 monitocam/
 ├── docker-compose.yml          # Services/profiles: nest, prod (Redis + nginx always available)
 ├── docker-compose.override.yml # Dev: serves frontend/dist from host
-├── Dockerfile.nest             # Node 22-alpine + ffmpeg, runs nest-api by default
+├── Dockerfile.backend             # Node 22-alpine + ffmpeg, runs nest-api by default
 ├── Dockerfile.frontend         # Node 22 build → Nginx serve (multi-stage)
 ├── nginx.conf                  # Reverse proxy: /api/ → nest-api, / → Angular SPA, SSE support
 ├── scripts/nginx-upstream.sh   # Detects Nest API upstream via Docker DNS at container start
 ├── monitocam.service          # Host systemd unit for `--profile nest up -d`
 ├── .env.example                # Required env vars template
-├── nest-backend/
+├── backend/
 │   ├── README.md               # Nest profiles, env vars, queues and worker layout
 │   ├── package.json            # Nest/Jest scripts and dependencies
 │   ├── src/
@@ -282,10 +282,10 @@ docker compose --profile nest up -d
 
 ```bash
 # Nest backend (from host — no Docker needed)
-cd nest-backend && npm test
+cd backend && npm test
 
 # Compose/nginx contract (from host — no Docker needed)
-cd nest-backend && npm run test:compose
+cd backend && npm run test:compose
 
 # Frontend (from host — no Docker needed)
 cd frontend && npx ng test --watch=false --browsers=ChromeHeadlessCI

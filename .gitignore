@@ -8,7 +8,7 @@ venv/
 
 # Node
 node_modules/
-nest-backend/dist/
+backend/dist/
 
 # IDE
 .idea/

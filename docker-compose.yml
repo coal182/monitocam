@@ -1,8 +1,8 @@
 x-nest-service: &nest-service
   build:
     context: .
-    dockerfile: Dockerfile.nest
-  image: monitocam-nest:latest
+    dockerfile: Dockerfile.backend
+  image: monitocam-backend:latest
   profiles:
     - nest
   volumes:

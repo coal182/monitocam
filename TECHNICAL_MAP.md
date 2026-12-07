@@ -17,7 +17,7 @@
 ## Directory Structure
 
 ```
-nest-backend/
+backend/
 ├── package.json
 ├── tsconfig.json
 ├── src/
@@ -271,11 +271,11 @@ A `: keepalive` comment is sent every 30 seconds.
 ## Testing
 
 ```bash
-cd nest-backend && npm test
-cd nest-backend && npm run test:compose
+cd backend && npm test
+cd backend && npm run test:compose
 ```
 
-Representative suites in `nest-backend/test/`:
+Representative suites in `backend/test/`:
 
 | File | What it covers |
 |------|----------------|
@@ -301,19 +301,19 @@ The Nest suite runs 170 tests (10 MongoDB replica-set tests are opt-in via
 
 | File | Role |
 |------|------|
-| `nest-backend/src/config/app-config.ts` | Env validation and runtime config |
-| `nest-backend/src/configure-app.ts` | Cookie parser + global `/api` prefix |
-| `nest-backend/src/auth/session.service.ts` | JWT signing/verification (24h fixed TTL) |
-| `nest-backend/src/auth/session.guard.ts` | Default auth guard (`@Public()` opt-out) |
-| `nest-backend/src/cameras/camera.service.ts` | Camera CRUD/actions and status/error aggregation |
-| `nest-backend/src/cameras/camera-events.controller.ts` | SSE stream backed by Redis pub/sub |
-| `nest-backend/src/recordings/recordings.service.ts` | Recording access, stream/download/delete |
-| `nest-backend/src/recordings/gif-delivery.service.ts` | On-demand GIF delivery/enqueue + GIF list |
-| `nest-backend/src/workers/recording.processor.ts` | ffmpeg fragment chain and stop/finalize logic |
-| `nest-backend/src/workers/gif.service.ts` | ffmpeg GIF generation |
-| `nest-backend/src/workers/worker-runtime.ts` | Startup status reset and graceful worker shutdown |
-| `nest-backend/src/state/redis-recording-status.store.ts` | Redis status keys and pub/sub channel |
-| `nest-backend/src/state/bullmq-job-queues.ts` | BullMQ queue producer / repeatable jobs |
+| `backend/src/config/app-config.ts` | Env validation and runtime config |
+| `backend/src/configure-app.ts` | Cookie parser + global `/api` prefix |
+| `backend/src/auth/session.service.ts` | JWT signing/verification (24h fixed TTL) |
+| `backend/src/auth/session.guard.ts` | Default auth guard (`@Public()` opt-out) |
+| `backend/src/cameras/camera.service.ts` | Camera CRUD/actions and status/error aggregation |
+| `backend/src/cameras/camera-events.controller.ts` | SSE stream backed by Redis pub/sub |
+| `backend/src/recordings/recordings.service.ts` | Recording access, stream/download/delete |
+| `backend/src/recordings/gif-delivery.service.ts` | On-demand GIF delivery/enqueue + GIF list |
+| `backend/src/workers/recording.processor.ts` | ffmpeg fragment chain and stop/finalize logic |
+| `backend/src/workers/gif.service.ts` | ffmpeg GIF generation |
+| `backend/src/workers/worker-runtime.ts` | Startup status reset and graceful worker shutdown |
+| `backend/src/state/redis-recording-status.store.ts` | Redis status keys and pub/sub channel |
+| `backend/src/state/bullmq-job-queues.ts` | BullMQ queue producer / repeatable jobs |
 | `docker-compose.yml` | Nest/Redis/Mongo/nginx/prod services and profiles |
 | `nginx.conf` | Reverse proxy, SPA fallback, SSE buffering settings |
 | `scripts/nginx-upstream.sh` | Nest API upstream detection |

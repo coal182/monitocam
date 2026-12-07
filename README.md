@@ -68,7 +68,7 @@ NEST_JWT_SECRET_KEY=change-me-in-production # Session signing key
 
 ### Recording Settings
 
-Environment variables read by `nest-backend/src/config/app-config.ts`:
+Environment variables read by `backend/src/config/app-config.ts`:
 
 ```text
 RECORDINGS_PATH=/var/lib/monitocam/recordings
@@ -135,8 +135,8 @@ All routes live under the global `/api` prefix (e.g. `http://localhost/api/camer
 
 ```bash
 # Nest backend + compose contract (no Docker needed)
-cd nest-backend && npm test
-cd nest-backend && npm run test:compose
+cd backend && npm test
+cd backend && npm run test:compose
 
 # Frontend (no Docker needed)
 cd frontend && npx ng test --watch=false --browsers=ChromeHeadlessCI

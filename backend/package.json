@@ -1,8 +1,8 @@
 {
-  "name": "monitocam-nest-backend",
+  "name": "monitocam-backend",
   "version": "0.1.0",
   "private": true,
-  "description": "Parallel NestJS backend for MonitoCam (migration ticket 01)",
+  "description": "NestJS backend for MonitoCam",
   "license": "UNLICENSED",
   "scripts": {
     "build": "nest build",

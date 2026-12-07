@@ -31,10 +31,10 @@ docker compose logs nest-recorder       # Recording worker logs
 
 ```bash
 # Nest backend (from host — no Docker needed)
-cd nest-backend && npm test
+cd backend && npm test
 
 # Compose/nginx contract (from host — no Docker needed)
-cd nest-backend && npm run test:compose
+cd backend && npm run test:compose
 
 # Frontend (from host — no Docker needed)
 cd frontend && npx ng test --watch=false --browsers=ChromeHeadlessCI
@@ -48,20 +48,20 @@ The Nest suite runs 170 tests (10 MongoDB replica-set tests are opt-in, run with
 | File | Purpose |
 |------|---------|
 | `GLOSSARY.md` | Full glossary, architecture, data flows, API docs |
-| `nest-backend/README.md` | Profiles, env vars, queues and worker layout |
-| `nest-backend/src/config/app-config.ts` | Validated env config (RECORDINGS_PATH, FRAGMENT_DURATION=1800, GIF_TARGET_DURATION=30, GIF_FPS=24, TIME_ZONE) |
-| `nest-backend/src/workers/recording.processor.ts` | ffmpeg recording chain and filename sanitizing |
-| `nest-backend/src/workers/gif.service.ts` | GIF generation (dynamic speed, timeout) |
-| `nest-backend/src/workers/process-spawner.ts` | Fakeable seam for every ffmpeg/snapshot child process |
-| `nest-backend/src/workers/worker-runtime.ts` | Status reset on boot and graceful worker shutdown |
-| `nest-backend/src/state/redis-recording-status.store.ts` | Redis status cache + pub/sub (shared between containers) |
-| `nest-backend/src/state/bullmq-job-queues.ts` | Queue producers and job dispatch |
-| `nest-backend/src/state/job-names.ts` | Job names shared by producers, processors and schedulers |
-| `nest-backend/src/cameras/` | Cameras controller/service + SSE (`camera-events.controller.ts`) |
-| `nest-backend/src/recordings/` | Recordings, GIF delivery and cleanup endpoints |
-| `nest-backend/src/auth/` | Session guard, login/logout and JWT signing |
-| `nest-backend/src/database/mongo/` | Mongoose schemas and repositories |
-| `nest-backend/src/configure-app.ts` | Shared bootstrap (cookie parser, `/api` global prefix) |
+| `backend/README.md` | Profiles, env vars, queues and worker layout |
+| `backend/src/config/app-config.ts` | Validated env config (RECORDINGS_PATH, FRAGMENT_DURATION=1800, GIF_TARGET_DURATION=30, GIF_FPS=24, TIME_ZONE) |
+| `backend/src/workers/recording.processor.ts` | ffmpeg recording chain and filename sanitizing |
+| `backend/src/workers/gif.service.ts` | GIF generation (dynamic speed, timeout) |
+| `backend/src/workers/process-spawner.ts` | Fakeable seam for every ffmpeg/snapshot child process |
+| `backend/src/workers/worker-runtime.ts` | Status reset on boot and graceful worker shutdown |
+| `backend/src/state/redis-recording-status.store.ts` | Redis status cache + pub/sub (shared between containers) |
+| `backend/src/state/bullmq-job-queues.ts` | Queue producers and job dispatch |
+| `backend/src/state/job-names.ts` | Job names shared by producers, processors and schedulers |
+| `backend/src/cameras/` | Cameras controller/service + SSE (`camera-events.controller.ts`) |
+| `backend/src/recordings/` | Recordings, GIF delivery and cleanup endpoints |
+| `backend/src/auth/` | Session guard, login/logout and JWT signing |
+| `backend/src/database/mongo/` | Mongoose schemas and repositories |
+| `backend/src/configure-app.ts` | Shared bootstrap (cookie parser, `/api` global prefix) |
 | `frontend/src/app/services/sse.service.ts` | EventSource SSE with auto-reconnect, statuses signal |
 | `docker-compose.yml` | Production services and `nest`/`prod` profiles |
 | `docker-compose.override.yml` | Dev override (serves `frontend/dist` from the host) |
@@ -83,9 +83,9 @@ The Nest suite runs 170 tests (10 MongoDB replica-set tests are opt-in, run with
 
 ## Testing Conventions
 
-- **Jest + supertest** for HTTP, worker and repository suites in `nest-backend/test`
+- **Jest + supertest** for HTTP, worker and repository suites in `backend/test`
 - **`mongodb-memory-server`** backs the Mongo repository tests; replica-set tests are opt-in
-- **`node --test`** runs `nest-backend/test/compose.test.js`, which checks the Compose profiles, the nginx upstream contract and the absence of removed stacks
+- **`node --test`** runs `backend/test/compose.test.js`, which checks the Compose profiles, the nginx upstream contract and the absence of removed stacks
 - **Frontend tests** use `HttpClientTestingModule` with `HttpTestingController` — always flush requests after `detectChanges()`
 - **`await fixture.whenStable()`** needed after flushing async HTTP in component tests
 
@@ -95,14 +95,14 @@ The Nest suite runs 170 tests (10 MongoDB replica-set tests are opt-in, run with
 1. Add the route to the owning controller (`cameras`, `recordings`, `auth` or `health`) with a trailing slash
 2. Register any new provider in its module
 3. Frontend: add method in `api.service.ts` with trailing slash
-4. Add a test in `nest-backend/test/{domain}.e2e-spec.ts`
+4. Add a test in `backend/test/{domain}.e2e-spec.ts`
 
 ### Add a queue job
 1. Add the job name in `src/state/job-names.ts`
 2. Enqueue it from `src/state/bullmq-job-queues.ts` (queues: `recordings`, `media`, `maintenance`)
 3. Implement the processor in `src/workers/` and register it in the matching worker module
 4. A new worker role needs its own `*-main.ts` entrypoint and a Compose service using it
-5. Add a test in `nest-backend/test/workers.spec.ts` or the matching processor spec
+5. Add a test in `backend/test/workers.spec.ts` or the matching processor spec
 
 ### Debug recording issues
 ```bash
@@ -119,7 +119,7 @@ docker compose exec redis redis-cli -n 1 --scan --pattern 'nest:*'
 
 ### Run tests locally (no Docker)
 ```bash
-cd nest-backend && npm test
+cd backend && npm test
 cd frontend && npx ng test --watch=false --browsers=ChromeHeadlessCI
 ```
 

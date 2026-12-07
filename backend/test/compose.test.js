@@ -47,8 +47,8 @@ test('nest profile starts only the Nest backend', () => {
   }
 });
 
-test('the Django stack is fully removed from the repo and Compose file', () => {
-  for (const leftover of ['backend', 'Dockerfile.backend', 'DEVIATIONS.md', 'scripts/response-diff.sh']) {
+test('the Django stack is fully removed from Compose and the repo', () => {
+  for (const leftover of ['DEVIATIONS.md', 'scripts/response-diff.sh']) {
     assert.equal(existsSync(path.join(repoRoot, leftover)), false, `${leftover} must be deleted`);
   }
 
@@ -202,7 +202,7 @@ test('Nest worker roles run independently from dedicated entrypoints', () => {
 });
 
 test('Nest image and host unit use the shared-volume runtime conventions', () => {
-  const dockerfile = readFileSync(path.join(repoRoot, 'Dockerfile.nest'), 'utf8');
+  const dockerfile = readFileSync(path.join(repoRoot, 'Dockerfile.backend'), 'utf8');
   assert.match(dockerfile, /ffmpeg/);
   assert.match(dockerfile, /USER node/, 'node:22-alpine already owns UID/GID 1000');
   assert.doesNotMatch(dockerfile, /addgroup\s+-g\s+1000/, 'GID 1000 is already in use in the base image');
