@@ -32,7 +32,8 @@ cp .env.example .env
 docker compose --profile django up -d    # Django rollback stack
 # or: docker compose --profile nest up -d # Nest stack
 
-# nginx detects the active backend; no API_UPSTREAM edit is needed.
+# nginx detects the active backend and re-resolves its IP per request;
+# no API_UPSTREAM edit or nginx restart is needed when a backend container restarts.
 # API direct: Django http://localhost:8585  |  Nest http://localhost:8585/api
 # API via nginx (either profile): http://localhost/api/
 # Frontend: http://localhost:80

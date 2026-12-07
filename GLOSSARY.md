@@ -60,11 +60,11 @@ The diagram/table below describe the `django` profile. Plain
 | `api` | `django` | Django app | Uvicorn ASGI, port 8585, runs migrations on start |
 | `celery-worker` | `django` | Background tasks | 1 CPU, 1GB RAM, `--concurrency=2 --pool=prefork`, queues: recordings, media, maintenance |
 | `celery-beat` | `django` | Periodic tasks | DatabaseScheduler, daily cleanup at 86400s |
-| `mongo`, `mongo-init` | `nest` | Database + replica-set init | MongoDB 8, no host port published |
+| `mongo`, `mongo-init` | `nest` | Database + replica-set init | MongoDB 4.4.18 by default (`MONGO_IMAGE` override), no host port published; Mongo restarts with the host |
 | `nest-api` | `nest` | NestJS app | Port 8585, global `/api` prefix |
 | `nest-recorder` | `nest` | Recording worker | BullMQ `recordings`, concurrency 2 |
 | `nest-media` / `nest-scheduler` | `nest` | GIF / cleanup workers | BullMQ `media` / `maintenance`, concurrency 1 |
-| `nginx` | both | Reverse proxy + SPA | Detects Django/Nest via Docker DNS at start (`API_UPSTREAM` optional override); strips `/api/`, `proxy_buffering off` for SSE |
+| `nginx` | both | Reverse proxy + SPA | Selects Django/Nest via Docker DNS at start and re-resolves the backend IP per request (`API_UPSTREAM` optional override); strips `/api/`, `proxy_buffering off` for SSE |
 
 ### Data Flow: Recording Lifecycle (Continuous Chain)
 
@@ -280,7 +280,7 @@ monitocam/
 
 8. **UID 1000** — `Dockerfile.backend` runs as `appuser` with UID 1000 (not 1001). The shared recordings volume must be writable by that UID.
 
-9. **Nginx selects the API upstream** — at container start `scripts/nginx-upstream.sh` resolves Docker DNS (`api` for `--profile django`, `nest-api` for `--profile nest`) and exports `API_UPSTREAM`; `proxy_pass http://${API_UPSTREAM}/` strips `/api/` for Django (`api:8585`, so `/api/cameras/` → `/cameras/`) and preserves the Nest global prefix for Nest (`nest-api:8585/api`). An explicit `API_UPSTREAM` override wins; no `.env` edit is needed to switch profiles.
+9. **Nginx selects the API upstream** — at container start `scripts/nginx-upstream.sh` detects Docker DNS (`api` for `--profile django`, `nest-api` for `--profile nest`) and exports `API_UPSTREAM` (`host[:port][/path]`); an explicit override wins. nginx uses Docker's resolver on every request, so a recreated backend container does not leave a stale IP cached. `/api/` is stripped for Django (`api:8585`, so `/api/cameras/` → `/cameras/`), while Nest keeps its global prefix (`nest-api:8585/api`, so `/api/cameras/` → `/api/cameras/`). Switching profiles still requires recreating nginx so the rendered upstream changes.
 
 10. **Trailing slashes required** — Django `APPEND_SLASH=True` (default). Frontend uses trailing slashes on all API calls. POST requests without trailing slash would 500.
 

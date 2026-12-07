@@ -26,7 +26,8 @@ docker compose logs celery-worker       # Django worker logs
 - API direct: Django `http://localhost:8585`, Nest `http://localhost:8585/api`
   (global `/api` prefix); both reach the same API via `http://localhost/api/`
 - Health: `http://localhost/health/`
-- nginx detects the active backend via Docker DNS at start; `API_UPSTREAM` is an optional override
+- nginx selects the active backend via Docker DNS at start and re-resolves its IP on every request, so backend container restarts do not need an nginx restart; `API_UPSTREAM` is an optional override
+- MongoDB has `restart: unless-stopped`: after a host reboot it comes back instead of leaving the Nest workers crash-looping
 - Rollback to Django: `docker compose --profile nest down` then
   `docker compose --profile django up -d`
 - Approved behavioral differences and the HTTP comparison script:

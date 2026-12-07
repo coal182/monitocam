@@ -17,7 +17,9 @@ and all configuration variables.
   Use `--profile django` to roll back to the Django stack, `--profile nest` for
   this stack, `--profile harness` for the synthetic RTSP source, and
   `--profile prod` for certbot (as with Django). nginx detects the active
-  backend at startup via Docker DNS; `API_UPSTREAM` is only an optional override.
+  backend at startup via Docker DNS and re-resolves its IP on every request, so
+  a restarted Nest container does not require an nginx restart; `API_UPSTREAM`
+  is only an optional override. Mongo restarts with the host (`unless-stopped`).
 - **Environment:** Nest reads `NEST_JWT_SECRET_KEY`, `NEST_REDIS_DB`,
   `NEST_STATUS_CHANNEL`, `NEST_QUEUE_PREFIX`, `NEST_COOKIE_SECURE`,
   `MONGODB_URI`, `RECORDINGS_PATH`, `TIME_ZONE`, `FRAGMENT_DURATION`,

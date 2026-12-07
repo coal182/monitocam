@@ -84,6 +84,11 @@ test('MongoDB runs as a single-node replica set', () => {
     'Mongo healthcheck must work with mongo:4.4 as well as mongo:8',
   );
   assert.ok(config.volumes?.mongo_data, 'Mongo needs a dedicated volume');
+  assert.equal(
+    config.services.mongo.restart,
+    'unless-stopped',
+    'Mongo must come back after a host reboot or Nest will crash-loop on a missing database',
+  );
 });
 
 test('Nest services use isolated Redis state and the shared recordings volume', () => {
@@ -217,16 +222,28 @@ test('nginx auto-detects the active backend without an .env edit', () => {
   }
 });
 
-test('nginx API upstream template has one variable for every proxy route', () => {
-
+test('nginx resolves the rendered API upstream on every request', () => {
   const template = readFileSync(path.join(repoRoot, 'nginx.conf'), 'utf8');
   assert.ok(!template.includes('api:8585'), 'no active or commented location may hardcode the upstream');
   const active = template.slice(0, template.indexOf('# Uncomment for production with SSL:'));
-  const proxyPasses = active.match(/proxy_pass\s+http:\/\/[^;]+;/g) || [];
-  assert.equal(proxyPasses.length, 4, 'all four active proxy_pass directives must be templated');
+  assert.match(
+    active,
+    /resolver\s+127\.0\.0\.11\s+valid=\d+s\s+ipv6=off;/,
+    'Docker DNS must be queried per request instead of once at nginx start',
+  );
+  assert.match(active, /set\s+\$api_upstream_raw\s+"\$\{API_UPSTREAM\}";/);
+  assert.match(active, /set\s+\$api_target\s+"http:\/\/\$api_host\$api_prefix";/);
+  const proxyPasses = active.match(/proxy_pass\s+[^;]+;/g) || [];
+  assert.equal(proxyPasses.length, 4, 'all four active proxy routes must use the runtime target');
   for (const directive of proxyPasses) {
-    assert.match(directive, /\$\{API_UPSTREAM\}/);
+    assert.ok(directive.includes('$api_target'), directive);
+    assert.doesNotMatch(directive, /\$\{API_UPSTREAM\}/, 'rendering must not bake in a container IP');
   }
+  assert.equal(
+    (active.match(/rewrite \^\/api\//g) || []).length,
+    2,
+    'both /api locations must strip the client prefix before proxying',
+  );
 });
 
 test('response diff covers the deterministic endpoints and gates approved exclusions', () => {

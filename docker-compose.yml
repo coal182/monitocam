@@ -167,6 +167,9 @@ services:
     image: ${MONGO_IMAGE:-mongo:4.4.18}
     profiles:
       - nest
+    # Without a policy Docker leaves Mongo stopped after a host reboot while the
+    # Nest services (unless-stopped) keep retrying against a missing database.
+    restart: unless-stopped
     command:
       - mongod
       - --replSet
